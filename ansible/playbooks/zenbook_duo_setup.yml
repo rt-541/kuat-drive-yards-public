@@ -1,0 +1,218 @@
+---
+# ==============================================================================
+# Zenbook Duo (UX8406CA) Fedora Post-Install Setup
+# ==============================================================================
+# Sets up Zenbook Duo hardware features after a fresh Fedora install:
+#   - Dual screen management (dock/undock auto-detection via USB)
+#   - Keyboard backlight control
+#   - Brightness sync between displays
+#   - Auto-rotation via accelerometer (iio-sensor-proxy)
+#   - WiFi/Bluetooth state persistence across dock events
+#
+# Source repo: https://github.com/rt-541/zenbook-duo-linux
+#
+# Usage:
+#   ansible-playbook playbooks/zenbook_duo_setup.yml
+#   ansible-playbook playbooks/zenbook_duo_setup.yml -e "target_host=zenbook-duo"
+#   ansible-playbook playbooks/zenbook_duo_setup.yml -e "duo_default_backlight=2 duo_default_scale=1.5"
+# ==============================================================================
+
+- name: Zenbook Duo Fedora Setup
+  hosts: "{{ target_host | default('zenbook_duo') }}"
+  become: true
+  gather_facts: true
+
+  vars:
+    duo_install_location: /usr/local/bin/duo
+    duo_repo_url: https://github.com/rt-541/zenbook-duo-linux.git
+    duo_repo_dest: /opt/zenbook-duo-linux
+    duo_default_backlight: 1
+    duo_default_scale: 1
+    duo_sleep_dir: /usr/lib/systemd/system-sleep
+    # User account that runs the duo script (desktop user, not ansible remote user)
+    duo_desktop_user: "{{ ansible_user }}"
+
+  pre_tasks:
+    - name: Verify running on Fedora
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == "Fedora"
+        fail_msg: "This playbook targets Fedora only. Found: {{ ansible_distribution }}"
+
+    - name: Display setup info
+      ansible.builtin.debug:
+        msg: |
+          ============================================================
+          Zenbook Duo Setup
+          Host    : {{ inventory_hostname }}
+          Distro  : {{ ansible_distribution }} {{ ansible_distribution_version }}
+          Kernel  : {{ ansible_kernel }}
+          Backlight: {{ duo_default_backlight }}
+          Scale   : {{ duo_default_scale }}
+          Desktop user: {{ duo_desktop_user }}
+          ============================================================
+
+  tasks:
+    # ==============================================================================
+    # Package Installation
+    # ==============================================================================
+    - name: Install Zenbook Duo dependencies
+      ansible.builtin.dnf:
+        name:
+          - inotify-tools
+          - usbutils
+          - iio-sensor-proxy
+          - python3-pyusb
+          - git
+        state: present
+
+    # ==============================================================================
+    # Clone and Install duo Script
+    # ==============================================================================
+    - name: Clone zenbook-duo-linux repo
+      ansible.builtin.git:
+        repo: "{{ duo_repo_url }}"
+        dest: "{{ duo_repo_dest }}"
+        update: true
+        version: main
+
+    - name: Install duo script to /usr/local/bin
+      ansible.builtin.copy:
+        src: "{{ duo_repo_dest }}/duo.sh"
+        dest: "{{ duo_install_location }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Set default backlight level
+      ansible.builtin.replace:
+        path: "{{ duo_install_location }}"
+        regexp: '^DEFAULT_BACKLIGHT=1$'
+        replace: "DEFAULT_BACKLIGHT={{ duo_default_backlight }}"
+
+    - name: Set default display scale
+      ansible.builtin.replace:
+        path: "{{ duo_install_location }}"
+        regexp: '^DEFAULT_SCALE=1$'
+        replace: "DEFAULT_SCALE={{ duo_default_scale }}"
+
+    # ==============================================================================
+    # Sudoers Configuration
+    # ==============================================================================
+    - name: Get python3 path
+      ansible.builtin.command: which python3
+      register: python3_path
+      changed_when: false
+
+    - name: Configure sudoers for Zenbook Duo backlight and brightness
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/zenbook-duo
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+        content: |
+          {{ duo_desktop_user }} ALL=NOPASSWD:{{ python3_path.stdout }} /tmp/duo/backlight.py *
+          {{ duo_desktop_user }} ALL=NOPASSWD:/usr/bin/tee /sys/class/backlight/card1-eDP-2-backlight/brightness
+
+    # ==============================================================================
+    # Systemd Sleep Hook
+    # ==============================================================================
+    - name: Ensure systemd sleep hook directory exists
+      ansible.builtin.file:
+        path: "{{ duo_sleep_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Create systemd sleep symlink for suspend/resume
+      ansible.builtin.file:
+        src: "{{ duo_install_location }}"
+        dest: "{{ duo_sleep_dir }}/duo"
+        state: link
+        force: true
+
+    # ==============================================================================
+    # Systemd Services
+    # ==============================================================================
+    - name: Create zenbook-duo system service (boot/shutdown events)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/zenbook-duo.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Zenbook Duo Power Events Handler (boot & shutdown)
+          DefaultDependencies=no
+          Before=shutdown.target
+          After=multi-user.target
+
+          [Service]
+          Type=oneshot
+          ExecStart={{ duo_install_location }} boot
+          ExecStop={{ duo_install_location }} shutdown
+          RemainAfterExit=yes
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Create zenbook-duo user service (display/dock management)
+      ansible.builtin.copy:
+        dest: /etc/systemd/user/zenbook-duo-user.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Zenbook Duo User Handler
+          After=graphical-session.target
+
+          [Service]
+          ExecStartPre=/bin/sleep 3
+          ExecStart={{ duo_install_location }}
+          Restart=no
+          Environment=XDG_CURRENT_DESKTOP=GNOME
+
+          [Install]
+          WantedBy=default.target
+
+    - name: Reload systemd daemon
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Enable zenbook-duo system service
+      ansible.builtin.systemd:
+        name: zenbook-duo.service
+        enabled: true
+
+    - name: Enable zenbook-duo user service globally
+      ansible.builtin.command: systemctl --global enable zenbook-duo-user.service
+      changed_when: false
+
+    # ==============================================================================
+    # iio-sensor-proxy (auto-rotation)
+    # ==============================================================================
+    - name: Enable and start iio-sensor-proxy
+      ansible.builtin.systemd:
+        name: iio-sensor-proxy.service
+        enabled: true
+        state: started
+
+  post_tasks:
+    - name: Setup complete
+      ansible.builtin.debug:
+        msg: |
+          ============================================================
+          Zenbook Duo setup complete on {{ inventory_hostname }}
+
+          Installed:
+            - duo script : {{ duo_install_location }}
+            - sleep hook : {{ duo_sleep_dir }}/duo
+            - services   : zenbook-duo.service, zenbook-duo-user.service
+            - sudoers    : /etc/sudoers.d/zenbook-duo
+
+          Reboot to activate all changes.
+          ============================================================

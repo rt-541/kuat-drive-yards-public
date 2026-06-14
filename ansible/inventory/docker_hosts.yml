@@ -1,0 +1,28 @@
+---
+# Docker application hosts (Plex/Pi-hole/Traefik/vLLM/game servers/etc.).
+# Game-server compose stacks live under /docker/game on these hosts and are
+# managed via `docker compose` over SSH (no separate inventory).
+#
+# Topology note: nemesis is VM 100 on the sienar Proxmox node; devastator is
+# VM 103 on the incomm Proxmox node.
+#
+# lo204 onboarded: devastator (2026-06-12). nemesis still pending - connect
+# to nemesis with an existing admin via -u <user> --ask-become-pass.
+#
+# Usage:
+#   ansible docker_hosts -m ping -i inventory/docker_hosts.yml
+
+all:
+  children:
+    docker_hosts:
+      hosts:
+        nemesis:
+          ansible_host: 192.168.1.214
+        devastator:
+          ansible_host: 192.168.1.216
+
+      vars:
+        ansible_connection: ssh
+        ansible_user: lo204
+        ansible_become: true
+        ansible_become_method: sudo

@@ -1,0 +1,15 @@
+---
+# ==============================================================================
+# Repository setup — Windows
+# Chocolatey is the only repo setup needed; it manages its own sources.
+# ==============================================================================
+
+- name: Ensure Chocolatey is installed
+  ansible.windows.win_chocolatey:
+    name: chocolatey
+    state: present
+
+- name: Ensure Chocolatey is up to date
+  ansible.windows.win_chocolatey:
+    name: chocolatey
+    state: latest

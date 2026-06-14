@@ -1,0 +1,75 @@
+---
+# ==============================================================================
+# Post-install configuration (cross-platform)
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# Claude Code (all platforms via npm)
+# ------------------------------------------------------------------------------
+- name: Install Claude Code globally via npm
+  when: dev_workstation_install_claude_code
+  community.general.npm:
+    name: "@anthropic-ai/claude-code"
+    global: true
+    state: present
+
+# ------------------------------------------------------------------------------
+# Git configuration (Linux)
+# ------------------------------------------------------------------------------
+- name: Configure git default branch (Linux)
+  when: ansible_os_family in ["RedHat", "Debian"]
+  become: false
+  ansible.builtin.command: git config --global init.defaultBranch main
+  changed_when: false
+
+- name: Configure git SSH override for GitHub (Linux)
+  when: ansible_os_family in ["RedHat", "Debian"]
+  become: false
+  ansible.builtin.command: git config --global url."git@github.com:".insteadOf "https://github.com/"
+  changed_when: false
+
+- name: Ensure ~/.ssh directory exists (Linux)
+  when: ansible_os_family in ["RedHat", "Debian"]
+  become: false
+  ansible.builtin.file:
+    path: "~/.ssh"
+    state: directory
+    mode: "0700"
+
+# ------------------------------------------------------------------------------
+# Git configuration (Windows)
+# ------------------------------------------------------------------------------
+- name: Configure git default branch (Windows)
+  when: ansible_os_family == "Windows"
+  ansible.windows.win_command: git config --global init.defaultBranch main
+  changed_when: false
+
+- name: Configure git SSH override for GitHub (Windows)
+  when: ansible_os_family == "Windows"
+  ansible.windows.win_command: git config --global url."git@github.com:".insteadOf "https://github.com/"
+  changed_when: false
+
+- name: Ensure .ssh directory exists (Windows)
+  when: ansible_os_family == "Windows"
+  ansible.windows.win_file:
+    path: "{{ ansible_env.USERPROFILE }}\\.ssh"
+    state: directory
+
+# ------------------------------------------------------------------------------
+# Summary
+# ------------------------------------------------------------------------------
+- name: Display post-install summary
+  ansible.builtin.debug:
+    msg: |
+      ============================================================
+      dev_workstation setup complete on {{ inventory_hostname }}
+
+      Manual steps remaining:
+        1. gh auth login           — authenticate GitHub CLI
+        2. Generate SSH key        — ssh-keygen -t ed25519
+        3. Add key to GitHub       — gh ssh-key add ~/.ssh/id_ed25519.pub
+        4. claude                  — run Claude Code on first launch
+        {% if ansible_os_family in ["RedHat", "Debian"] %}
+        5. Log out and back in     — pick up Flatpak app entries
+        {% endif %}
+      ============================================================

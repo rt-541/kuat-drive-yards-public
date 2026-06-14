@@ -1,0 +1,189 @@
+---
+# ==============================================================================
+# Create LO-204 Unified Management Account
+# ==============================================================================
+# This playbook creates the lo204 droid management user on existing systems
+# that were provisioned before the unified account was implemented.
+#
+# Usage:
+#   ansible-playbook playbooks/create_lo204_account.yml -i inventory/ --ask-become-pass
+#
+# Or with existing credentials:
+#   ansible-playbook playbooks/create_lo204_account.yml -i inventory/ -u ubuntu
+#   ansible-playbook playbooks/create_lo204_account.yml -i inventory/ -u cloud-user (for RHEL)
+#
+# ==============================================================================
+
+- name: Create LO-204 Unified Management Account
+  hosts: all
+  become: true
+  gather_facts: true
+
+  vars:
+    lo204_user: lo204
+    lo204_comment: "LO-204 Droid Management Account"
+    lo204_shell: /bin/bash
+    lo204_groups:
+      # Ubuntu/Debian groups
+      - sudo
+      - adm
+      - systemd-journal
+    lo204_rhel_groups:
+      # RHEL/Rocky/Alma groups
+      - wheel
+      - adm
+      - systemd-journal
+    # SSH public keys - customize this with your actual keys
+    lo204_ssh_keys: []
+      # - "ssh-rsa AAAAB3NzaC1yc2EA... your-key-here"
+      # - "ssh-ed25519 AAAAC3NzaC1lZDI1... your-other-key"
+
+  tasks:
+    - name: Display target system information
+      ansible.builtin.debug:
+        msg: "Creating lo204 account on {{ ansible_hostname }} ({{ ansible_distribution }} {{ ansible_distribution_version }})"
+
+    # ==============================================================================
+    # User Creation
+    # ==============================================================================
+
+    - name: Create lo204 user (Ubuntu/Debian)
+      ansible.builtin.user:
+        name: "{{ lo204_user }}"
+        comment: "{{ lo204_comment }}"
+        shell: "{{ lo204_shell }}"
+        groups: "{{ lo204_groups }}"
+        append: true
+        create_home: true
+        state: present
+      when: ansible_os_family == "Debian"
+
+    - name: Create lo204 user (RHEL/Rocky/Alma)
+      ansible.builtin.user:
+        name: "{{ lo204_user }}"
+        comment: "{{ lo204_comment }}"
+        shell: "{{ lo204_shell }}"
+        groups: "{{ lo204_rhel_groups }}"
+        append: true
+        create_home: true
+        state: present
+      when: ansible_os_family == "RedHat"
+
+    # ==============================================================================
+    # Sudo Configuration
+    # ==============================================================================
+
+    - name: Configure passwordless sudo for lo204
+      ansible.builtin.lineinfile:
+        path: /etc/sudoers.d/lo204
+        line: "{{ lo204_user }} ALL=(ALL) NOPASSWD:ALL"
+        create: true
+        mode: '0440'
+        validate: 'visudo -cf %s'
+      register: sudo_config
+
+    - name: Verify sudo configuration
+      ansible.builtin.debug:
+        msg: "Passwordless sudo configured for {{ lo204_user }}"
+      when: sudo_config.changed
+
+    # ==============================================================================
+    # SSH Configuration
+    # ==============================================================================
+
+    - name: Ensure .ssh directory exists
+      ansible.builtin.file:
+        path: "/home/{{ lo204_user }}/.ssh"
+        state: directory
+        owner: "{{ lo204_user }}"
+        group: "{{ lo204_user }}"
+        mode: '0700'
+
+    - name: Add SSH authorized keys
+      ansible.posix.authorized_key:
+        user: "{{ lo204_user }}"
+        key: "{{ item }}"
+        state: present
+      loop: "{{ lo204_ssh_keys }}"
+      when: lo204_ssh_keys | length > 0
+
+    - name: Set authorized_keys file permissions
+      ansible.builtin.file:
+        path: "/home/{{ lo204_user }}/.ssh/authorized_keys"
+        owner: "{{ lo204_user }}"
+        group: "{{ lo204_user }}"
+        mode: '0600'
+      when: lo204_ssh_keys | length > 0
+
+    # ==============================================================================
+    # Home Directory Permissions
+    # ==============================================================================
+
+    - name: Set home directory permissions
+      ansible.builtin.file:
+        path: "/home/{{ lo204_user }}"
+        owner: "{{ lo204_user }}"
+        group: "{{ lo204_user }}"
+        mode: '0750'
+        state: directory
+
+    # ==============================================================================
+    # Account Verification
+    # ==============================================================================
+
+    - name: Verify lo204 user was created
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ lo204_user }}"
+      register: lo204_getent
+
+    - name: Display account creation status
+      ansible.builtin.debug:
+        msg: "✅ LO-204 account successfully created on {{ ansible_hostname }}"
+      when: lo204_getent.ansible_facts.getent_passwd[lo204_user] is defined
+
+    - name: Verify sudo access
+      ansible.builtin.command: sudo -l -U {{ lo204_user }}
+      register: sudo_check
+      changed_when: false
+      failed_when: false
+
+    - name: Display sudo privileges
+      ansible.builtin.debug:
+        msg: "Sudo privileges: {{ sudo_check.stdout_lines }}"
+      when: sudo_check.rc == 0
+
+    # ==============================================================================
+    # Logging
+    # ==============================================================================
+
+    - name: Log account creation
+      ansible.builtin.lineinfile:
+        path: /var/log/lo204-account-creation.log
+        line: "{{ ansible_date_time.iso8601 }} - LO-204 account created on {{ ansible_hostname }} by Ansible"
+        create: true
+        mode: '0644'
+
+  # ==============================================================================
+  # Post-Creation Tasks
+  # ==============================================================================
+
+  post_tasks:
+    - name: Display next steps
+      ansible.builtin.debug:
+        msg:
+          - "=============================================="
+          - "LO-204 Account Creation Complete"
+          - "=============================================="
+          - ""
+          - "Next steps:"
+          - "1. Update inventory files to use -u lo204"
+          - "2. Test SSH access: ssh lo204@{{ ansible_host }}"
+          - "3. Test sudo access: ssh lo204@{{ ansible_host }} 'sudo whoami'"
+          - "4. Update Terraform configurations to use lo204"
+          - ""
+          - "To disable old management accounts (optional):"
+          - "  ansible-playbook playbooks/disable_old_accounts.yml"
+          - ""
+          - "LO-204 is now operational across your fleet."
+          - "=============================================="

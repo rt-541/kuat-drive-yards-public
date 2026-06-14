@@ -1,0 +1,15 @@
+[Unit]
+Description=Kuma container-monitor reconciler (one-shot)
+After=network-online.target uptime-kuma.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/kuma-config/reconcile.py
+StandardOutput=journal
+StandardError=journal
+# Give Kuma time to be fully ready if we race at boot
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

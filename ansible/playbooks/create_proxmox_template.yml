@@ -1,0 +1,188 @@
+---
+# ==============================================================================
+# Create RHEL 9 Cloud-Init Template on Proxmox
+# ==============================================================================
+# Downloads the RHEL 9 KVM guest image using a Red Hat offline token and creates
+# a reusable cloud-init VM template on the target Proxmox node.
+#
+# Prerequisites:
+#   ansible-vault encrypt ansible/vars/secrets.yml
+#   secrets.yml must contain: rh_offline_token
+#
+# Run this once per node before provisioning VMs with Terraform.
+#
+# Usage:
+#   ansible-playbook playbooks/create_proxmox_template.yml \
+#     -i inventory/proxmox_nodes.yml \
+#     -e "target_host=sienar.rt-541.io" \
+#     --ask-vault-pass
+#
+#   # Recreate if template already exists:
+#   ansible-playbook playbooks/create_proxmox_template.yml \
+#     -i inventory/proxmox_nodes.yml \
+#     -e "target_host=sienar.rt-541.io force_recreate=true" \
+#     --ask-vault-pass
+# ==============================================================================
+
+- name: Create RHEL 9 Cloud-Init Template
+  hosts: "{{ target_host | default('sienar.rt-541.io') }}"
+  become: true
+  gather_facts: true
+
+  vars_files:
+    - ../vars/secrets.yml
+
+  vars:
+    template_vmid: "{{ proxmox_vmid_template | default(9000) }}"
+    template_name: rhel9-cloud-template
+    template_storage: local-lvm
+    template_bridge: vmbr0
+    image_dest: /tmp/rhel9-cloud.qcow2
+    force_recreate: false
+    rh_sso_url: https://sso.redhat.com/auth/realms/redhat-external/protocol/openid-connect/token
+    rh_api_base: https://api.access.redhat.com/management/v1
+
+  pre_tasks:
+    - name: Display template creation info
+      ansible.builtin.debug:
+        msg: |
+          ============================================================
+          Creating RHEL 9 Cloud-Init Template
+          Node    : {{ inventory_hostname }}
+          VMID    : {{ template_vmid }}
+          Name    : {{ template_name }}
+          Storage : {{ template_storage }}
+          ============================================================
+
+  tasks:
+    # ==============================================================================
+    # Check if template already exists
+    # ==============================================================================
+    - name: Check if template VM already exists
+      ansible.builtin.command: qm status {{ template_vmid }}
+      register: template_exists
+      changed_when: false
+      failed_when: false
+
+    - name: Destroy existing template if force_recreate
+      when:
+        - template_exists.rc == 0
+        - force_recreate | bool
+      ansible.builtin.command: qm destroy {{ template_vmid }} --destroy-unreferenced-disks 1
+      changed_when: true
+
+    - name: Skip remaining tasks if template exists and not force_recreate
+      when:
+        - template_exists.rc == 0
+        - not force_recreate | bool
+      ansible.builtin.debug:
+        msg: "Template VMID {{ template_vmid }} already exists. Use -e force_recreate=true to recreate."
+
+    # ==============================================================================
+    # Fetch RHEL image via Red Hat offline token
+    # ==============================================================================
+    - name: Exchange offline token for access token
+      when: template_exists.rc != 0 or force_recreate | bool
+      ansible.builtin.uri:
+        url: "{{ rh_sso_url }}"
+        method: POST
+        body_format: form-urlencoded
+        body:
+          grant_type: refresh_token
+          client_id: rhsm-api
+          refresh_token: "{{ rh_offline_token }}"
+        status_code: 200
+      register: rh_token_response
+      no_log: true
+
+    - name: Query RHEL 9 KVM image download list
+      when: template_exists.rc != 0 or force_recreate | bool
+      ansible.builtin.uri:
+        url: "{{ rh_api_base }}/images/rhel/9/x86_64"
+        method: GET
+        headers:
+          Authorization: "Bearer {{ rh_token_response.json.access_token }}"
+        status_code: 200
+      register: rh_images
+      no_log: true
+
+    - name: Find KVM guest image entry
+      when: template_exists.rc != 0 or force_recreate | bool
+      ansible.builtin.set_fact:
+        kvm_image: >-
+          {{ rh_images.json.body
+             | selectattr('label', 'search', 'KVM')
+             | selectattr('label', 'search', 'Guest Image')
+             | first }}
+
+    - name: Show image to be downloaded
+      when: template_exists.rc != 0 or force_recreate | bool
+      ansible.builtin.debug:
+        msg: "Downloading: {{ kvm_image.label }} ({{ (kvm_image.size | int / 1024 / 1024) | round(0) }} MB)"
+
+    - name: Download RHEL 9 KVM image
+      when: template_exists.rc != 0 or force_recreate | bool
+      ansible.builtin.get_url:
+        url: "{{ kvm_image.downloadHref }}"
+        dest: "{{ image_dest }}"
+        headers:
+          Authorization: "Bearer {{ rh_token_response.json.access_token }}"
+        mode: "0644"
+        timeout: 600
+      no_log: true
+
+    # ==============================================================================
+    # Create template
+    # ==============================================================================
+    - name: Create base VM for template
+      when: template_exists.rc != 0 or force_recreate | bool
+      ansible.builtin.command: >
+        qm create {{ template_vmid }}
+        --name {{ template_name }}
+        --memory 2048
+        --cores 2
+        --net0 virtio,bridge={{ template_bridge }}
+        --ostype l26
+        --agent enabled=1
+        --onboot 0
+      changed_when: true
+
+    - name: Import cloud image disk
+      when: template_exists.rc != 0 or force_recreate | bool
+      ansible.builtin.command: >
+        qm importdisk {{ template_vmid }} {{ image_dest }} {{ template_storage }}
+      changed_when: true
+
+    - name: Configure VM disk and boot
+      when: template_exists.rc != 0 or force_recreate | bool
+      ansible.builtin.command: >
+        qm set {{ template_vmid }}
+        --scsihw virtio-scsi-pci
+        --scsi0 {{ template_storage }}:vm-{{ template_vmid }}-disk-0,discard=on
+        --ide2 {{ template_storage }}:cloudinit
+        --boot order=scsi0
+        --serial0 socket
+        --vga serial0
+      changed_when: true
+
+    - name: Convert VM to template
+      when: template_exists.rc != 0 or force_recreate | bool
+      ansible.builtin.command: qm template {{ template_vmid }}
+      changed_when: true
+
+    - name: Remove downloaded image
+      when: template_exists.rc != 0 or force_recreate | bool
+      ansible.builtin.file:
+        path: "{{ image_dest }}"
+        state: absent
+
+  post_tasks:
+    - name: Template ready
+      ansible.builtin.debug:
+        msg: |
+          ============================================================
+          Template '{{ template_name }}' (VMID {{ template_vmid }})
+          is ready on {{ inventory_hostname }}.
+
+          Next step: terraform apply in environments/homelab/
+          ============================================================

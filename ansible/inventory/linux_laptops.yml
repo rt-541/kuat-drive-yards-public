@@ -1,0 +1,32 @@
+---
+# Linux Laptop Inventory
+# Static inventory for Linux laptops
+#
+# Prerequisites:
+# 1. Fedora installed and SSH enabled
+# 2. Management user (lo204) created or use personal account for initial setup
+# 3. Host reachable on port 22
+#
+# Usage:
+#   ansible linux_laptops -m ping -i inventory/linux_laptops.yml
+#   ansible-playbook playbooks/zenbook_duo_setup.yml -i inventory/linux_laptops.yml
+
+all:
+  children:
+    linux_laptops:
+      hosts:
+        zenbook-duo:
+          ansible_host: 192.168.1.200  # Update with actual IP after install
+
+      vars:
+        ansible_connection: ssh
+        ansible_user: lo204
+        ansible_become: true
+        ansible_become_method: sudo
+
+        # For initial setup before lo204 account exists, override at CLI:
+        #   -e "ansible_user=your_username ansible_become_password=yourpass"
+
+    zenbook_duo:
+      hosts:
+        zenbook-duo:

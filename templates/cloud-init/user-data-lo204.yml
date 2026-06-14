@@ -1,0 +1,92 @@
+#cloud-config
+# Cloud-init user-data template with LO-204 unified management account
+# This template creates the lo204 droid management user on new VMs
+#
+# LO-204: Unified Star Wars themed management account for all infrastructure
+# - Full sudo access without password prompts
+# - SSH key authentication only
+# - Consistent across all Linux systems (Ubuntu, RHEL, Rocky, Alma, Debian)
+
+# Hostname (will be set by Terraform)
+# hostname: vm-hostname
+
+# Set timezone
+timezone: UTC
+
+# Package management
+package_update: true
+package_upgrade: true
+package_reboot_if_required: false
+
+# Packages to install
+packages:
+  - qemu-guest-agent
+  - curl
+  - wget
+  - git
+  - vim
+  - htop
+  - net-tools
+  - python3
+  - python3-pip
+  - ca-certificates
+  - gnupg
+  - lsb-release
+  - acl  # Required for Ansible become operations
+
+# Create LO-204 management user
+users:
+  - name: lo204
+    gecos: LO-204 Droid Management Account
+    groups: sudo, adm, systemd-journal
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    lock_passwd: true  # Disable password authentication
+    ssh_authorized_keys:
+      # SSH keys will be injected by Terraform via cloud-init
+      # Placeholder - actual keys set in Terraform configuration
+
+# Disable default cloud-init user (ubuntu, cloud-user, etc.)
+# Keep them disabled to enforce lo204 usage
+system_info:
+  default_user:
+    name: lo204
+    gecos: LO-204 Droid Management Account
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+
+# SSH configuration
+ssh_pwauth: false  # Disable password authentication
+disable_root: true  # Disable root SSH login
+
+# SSH hardening
+ssh:
+  emit_keys_to_console: false
+
+# Enable services
+runcmd:
+  # Ensure QEMU guest agent is running
+  - systemctl enable qemu-guest-agent
+  - systemctl start qemu-guest-agent
+
+  # Set up time synchronization
+  - systemctl enable systemd-timesyncd || systemctl enable chronyd  # Ubuntu uses systemd-timesyncd, RHEL uses chronyd
+  - systemctl start systemd-timesyncd || systemctl start chronyd
+
+  # Ensure lo204 user has proper home directory permissions
+  - chown -R lo204:lo204 /home/lo204
+  - chmod 700 /home/lo204
+  - chmod 700 /home/lo204/.ssh || true
+  - chmod 600 /home/lo204/.ssh/authorized_keys || true
+
+  # Log successful creation
+  - echo "LO-204 management account configured successfully" >> /var/log/cloud-init-lo204.log
+
+# Cloud-init final message
+final_message: "LO-204 droid management account initialized. Cloud-init setup completed in $UPTIME seconds"
+
+# Power state - reboot after cloud-init to ensure all changes take effect
+power_state:
+  mode: reboot
+  timeout: 300
+  condition: true

@@ -1,0 +1,35 @@
+---
+# Remove the Proxmox VE "No valid subscription" web-UI nag on the PVE nodes.
+#
+# Patches proxmox-widget-toolkit's checked_command() so it runs the command
+# directly instead of first popping the subscription warning. Idempotent: the
+# negative-lookahead regexp won't re-match once patched, so pveproxy only
+# restarts on a real change.
+#
+# NOTE: `apt upgrade` of proxmox-widget-toolkit overwrites proxmoxlib.js and
+# reverts this patch. Just re-run this playbook after a widget-toolkit update.
+#
+# Usage:
+#   ansible-playbook playbooks/remove_subscription_nag.yml -i inventory/proxmox_nodes.yml
+
+- name: Remove Proxmox subscription nag
+  hosts: proxmox_nodes
+  gather_facts: false
+
+  vars:
+    proxmoxlib: /usr/share/javascript/proxmox-widget-toolkit/proxmoxlib.js
+
+  tasks:
+    - name: Patch checked_command() to skip the no-subscription dialog
+      ansible.builtin.replace:
+        path: "{{ proxmoxlib }}"
+        regexp: 'checked_command: function \(orig_cmd\) \{(?! orig_cmd\(\); return;)'
+        replace: 'checked_command: function (orig_cmd) { orig_cmd(); return;'
+        backup: true
+      notify: Restart pveproxy
+
+  handlers:
+    - name: Restart pveproxy
+      ansible.builtin.systemd:
+        name: pveproxy.service
+        state: restarted

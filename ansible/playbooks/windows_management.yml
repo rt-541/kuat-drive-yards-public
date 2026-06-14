@@ -1,0 +1,289 @@
+---
+# Windows 11 Client Management Playbook
+# Manages Windows 11 clients via WinRM
+# Usage: ansible-playbook -i inventory/windows_clients.yml playbooks/windows_management.yml
+
+- name: Manage Windows 11 Clients
+  hosts: windows_clients
+  gather_facts: true
+
+  vars:
+    # Override these variables as needed
+    apply_windows_updates: false  # Set to true to apply updates
+    install_chocolatey_packages: true
+    configure_firewall: true
+    configure_security_policies: true
+
+  pre_tasks:
+    - name: Display management information
+      ansible.builtin.debug:
+        msg:
+          - "============================================"
+          - "Windows 11 Client Management"
+          - "Target: {{ inventory_hostname }}"
+          - "OS: {{ ansible_os_name }} {{ ansible_os_family }}"
+          - "============================================"
+
+    - name: Test WinRM connectivity
+      ansible.windows.win_ping:
+
+  tasks:
+    # ==========================================================================
+    # Windows Updates
+    # ==========================================================================
+    - name: Manage Windows Updates
+      when: apply_windows_updates | bool
+      block:
+        - name: Search for Windows updates
+          ansible.windows.win_updates:
+            category_names:
+              - CriticalUpdates
+              - SecurityUpdates
+              - UpdateRollups
+              - DefinitionUpdates
+            state: searched
+          register: update_search
+
+        - name: Display available updates
+          ansible.builtin.debug:
+            msg: "Found {{ update_search.found_update_count }} updates"
+
+        - name: Install Windows updates
+          ansible.windows.win_updates:
+            category_names:
+              - CriticalUpdates
+              - SecurityUpdates
+            reboot: false
+            reboot_timeout: 3600
+          register: update_result
+          when: update_search.found_update_count | int > 0
+
+        - name: Display update results
+          ansible.builtin.debug:
+            var: update_result
+
+    # ==========================================================================
+    # Chocolatey Package Management
+    # ==========================================================================
+    - name: Install and manage Chocolatey packages
+      when: install_chocolatey_packages | bool
+      block:
+        - name: Ensure Chocolatey is installed
+          ansible.windows.win_chocolatey:
+            name: chocolatey
+            state: present
+
+        - name: Install common software packages
+          ansible.windows.win_chocolatey:
+            name: "{{ item }}"
+            state: present
+          loop:
+            - googlechrome
+            - firefox
+            - 7zip
+            - vlc
+            - notepadplusplus
+            - git
+            - vscode
+            - putty
+            - winscp
+          ignore_errors: true
+
+    # ==========================================================================
+    # Windows Firewall Configuration
+    # ==========================================================================
+    - name: Configure Windows Firewall
+      when: configure_firewall | bool
+      block:
+        - name: Ensure Windows Firewall is enabled
+          ansible.windows.win_firewall:
+            state: enabled
+            profiles:
+              - Domain
+              - Public
+              - Private
+
+        - name: Allow RDP
+          community.windows.win_firewall_rule:
+            name: "Remote Desktop"
+            localport: 3389
+            action: allow
+            direction: in
+            protocol: tcp
+            state: present
+            enabled: true
+
+        - name: Allow WinRM HTTPS
+          community.windows.win_firewall_rule:
+            name: "Windows Remote Management (HTTPS-In)"
+            localport: 5986
+            action: allow
+            direction: in
+            protocol: tcp
+            state: present
+            enabled: true
+
+    # ==========================================================================
+    # Windows Defender Configuration
+    # ==========================================================================
+    - name: Configure Windows Defender
+      block:
+        - name: Ensure Windows Defender is enabled
+          ansible.windows.win_service:
+            name: WinDefend
+            state: started
+            start_mode: auto
+
+        - name: Configure Windows Defender settings
+          ansible.windows.win_powershell:
+            script: |
+              Set-MpPreference -DisableRealtimeMonitoring $false
+              Set-MpPreference -MAPSReporting Advanced
+              Set-MpPreference -SubmitSamplesConsent SendAllSamples
+
+        - name: Update Windows Defender definitions
+          ansible.windows.win_powershell:
+            script: Update-MpSignature
+          ignore_errors: true
+
+    # ==========================================================================
+    # Security Policies
+    # ==========================================================================
+    - name: Configure security policies
+      when: configure_security_policies | bool
+      block:
+        - name: Disable SMBv1
+          ansible.windows.win_powershell:
+            script: |
+              Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart
+
+        - name: Configure password policy via registry
+          ansible.windows.win_regedit:
+            path: "{{ item.path }}"
+            name: "{{ item.name }}"
+            data: "{{ item.data }}"
+            type: "{{ item.type }}"
+          loop:
+            - path: HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters
+              name: SMB1
+              data: 0
+              type: dword
+            - path: HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer
+              name: NoDriveTypeAutoRun
+              data: 255
+              type: dword
+
+        - name: Disable RemoteRegistry service
+          ansible.windows.win_service:
+            name: RemoteRegistry
+            state: stopped
+            start_mode: disabled
+
+    # ==========================================================================
+    # Time Synchronization
+    # ==========================================================================
+    - name: Configure time synchronization
+      block:
+        - name: Ensure W32Time service is running
+          ansible.windows.win_service:
+            name: W32Time
+            state: started
+            start_mode: auto
+
+        - name: Configure NTP server
+          ansible.windows.win_powershell:
+            script: |
+              w32tm /config /manualpeerlist:"time.windows.com,time.nist.gov" /syncfromflags:manual /reliable:YES /update
+              Restart-Service W32Time
+
+    # ==========================================================================
+    # Event Log Configuration
+    # ==========================================================================
+    - name: Configure Event Logs
+      ansible.windows.win_powershell:
+        script: |
+          $logs = @("Application", "Security", "System")
+          foreach ($log in $logs) {
+            $size = if ($log -eq "Security") { 204800KB } else { 102400KB }
+            Limit-EventLog -LogName $log -MaximumSize $size
+          }
+
+    # ==========================================================================
+    # Remote Desktop Configuration
+    # ==========================================================================
+    - name: Configure Remote Desktop
+      block:
+        - name: Enable Remote Desktop
+          ansible.windows.win_regedit:
+            path: HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server
+            name: fDenyTSConnections
+            data: 0
+            type: dword
+
+        - name: Enable Network Level Authentication
+          ansible.windows.win_regedit:
+            path: HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp
+            name: UserAuthentication
+            data: 1
+            type: dword
+
+    # ==========================================================================
+    # System Information Gathering
+    # ==========================================================================
+    - name: Gather system information
+      block:
+        - name: Get installed software
+          ansible.windows.win_powershell:
+            script: Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Select-Object DisplayName, DisplayVersion, Publisher, InstallDate
+          register: installed_software
+
+        - name: Get system uptime
+          ansible.windows.win_powershell:
+            script: (Get-Date) - (gcim Win32_OperatingSystem).LastBootUpTime
+          register: system_uptime
+
+        - name: Get disk space
+          ansible.windows.win_powershell:
+            script: Get-PSDrive -PSProvider FileSystem | Where-Object {$_.Used -ne $null}
+          register: disk_space
+
+  post_tasks:
+    - name: Generate management report
+      ansible.builtin.debug:
+        msg:
+          - "================================================"
+          - "Windows Management Completed Successfully!"
+          - "System: {{ inventory_hostname }}"
+          - "Date: {{ ansible_date_time.iso8601 }}"
+          - "================================================"
+          - ""
+          - "System Uptime: {{ system_uptime.output[0] if system_uptime is defined }}"
+          - ""
+          - "Tasks Completed:"
+          - "  - Windows Updates: {{ 'Applied' if apply_windows_updates else 'Skipped' }}"
+          - "  - Chocolatey Packages: {{ 'Installed' if install_chocolatey_packages else 'Skipped' }}"
+          - "  - Firewall Config: {{ 'Applied' if configure_firewall else 'Skipped' }}"
+          - "  - Security Policies: {{ 'Applied' if configure_security_policies else 'Skipped' }}"
+          - "================================================"
+
+    - name: Create management log file
+      ansible.windows.win_copy:
+        content: |
+          Windows Management Applied
+          ==========================
+          Date: {{ ansible_date_time.iso8601 }}
+          Hostname: {{ inventory_hostname }}
+          OS: {{ ansible_os_name }}
+          Applied by: Ansible
+
+          Tasks Performed:
+          - Windows Updates: {{ 'Applied' if apply_windows_updates else 'Skipped' }}
+          - Chocolatey Packages: {{ 'Installed' if install_chocolatey_packages else 'Skipped' }}
+          - Firewall Configuration: {{ 'Applied' if configure_firewall else 'Skipped' }}
+          - Security Policies: {{ 'Applied' if configure_security_policies else 'Skipped' }}
+        dest: C:\Windows\Temp\ansible-management.log
+
+  handlers:
+    - name: reboot windows
+      ansible.windows.win_reboot:
+        reboot_timeout: 600

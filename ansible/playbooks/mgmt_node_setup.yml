@@ -1,0 +1,136 @@
+---
+# ==============================================================================
+# Management Node Setup
+# ==============================================================================
+# Configures the mgmt VM (192.168.1.10) as the Ansible/Terraform control node.
+# Runs after Terraform provisions the VM and cloud-init completes.
+#
+# Installs: Ansible, Terraform, gh CLI, git, python3, claude-code
+# Clones:   kuat-drive-yards repo for local Terraform/Ansible runs
+#
+# Usage:
+#   # Wait for VM to boot after terraform apply, then:
+#   ansible-playbook playbooks/mgmt_node_setup.yml -i inventory/homelab_vms.yml
+#   ansible-playbook playbooks/mgmt_node_setup.yml -i inventory/homelab_vms.yml -e "ansible_user=cloud-user"
+# ==============================================================================
+
+- name: Management Node Setup
+  hosts: "{{ target_host | default('mgmt') }}"
+  become: true
+  gather_facts: true
+
+  vars:
+    mgmt_repo_url: "git@github.com:rt-541/kuat-drive-yards.git"
+    mgmt_repo_dest: "/opt/kuat-drive-yards"
+    mgmt_user: "{{ ansible_user }}"
+
+  pre_tasks:
+    - name: Wait for cloud-init to finish
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+      failed_when: false
+
+    - name: Display setup info
+      ansible.builtin.debug:
+        msg: |
+          ============================================================
+          Management Node Setup
+          Host   : {{ inventory_hostname }}
+          OS     : {{ ansible_distribution }} {{ ansible_distribution_version }}
+          ============================================================
+
+  roles:
+    - role: dev_workstation
+      vars:
+        dev_workstation_headless: true
+        dev_workstation_install_vscode: false
+        dev_workstation_install_inkscape: false
+        dev_workstation_install_wireguard: false
+
+  tasks:
+    # ==============================================================================
+    # Ansible
+    # ==============================================================================
+    - name: Install Ansible via pip
+      ansible.builtin.pip:
+        name:
+          - ansible
+          - ansible-lint
+        state: present
+        executable: pip3
+
+    # ==============================================================================
+    # Terraform
+    # ==============================================================================
+    - name: Import HashiCorp GPG key
+      ansible.builtin.rpm_key:
+        key: https://rpm.releases.hashicorp.com/gpg
+        state: present
+
+    - name: Add HashiCorp repo
+      ansible.builtin.copy:
+        dest: /etc/yum.repos.d/hashicorp.repo
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [hashicorp]
+          name=HashiCorp Stable - $basearch
+          baseurl=https://rpm.releases.hashicorp.com/RHEL/$releasever/$basearch/stable
+          enabled=1
+          gpgcheck=1
+          gpgkey=https://rpm.releases.hashicorp.com/gpg
+
+    - name: Install Terraform
+      ansible.builtin.dnf:
+        name: terraform
+        state: present
+
+    # ==============================================================================
+    # Clone kuat-drive-yards
+    # ==============================================================================
+    - name: Clone kuat-drive-yards repo
+      ansible.builtin.git:
+        repo: "{{ mgmt_repo_url }}"
+        dest: "{{ mgmt_repo_dest }}"
+        update: true
+        version: master
+        accept_hostkey: true
+      become: false
+
+    - name: Set repo ownership
+      ansible.builtin.file:
+        path: "{{ mgmt_repo_dest }}"
+        owner: "{{ mgmt_user }}"
+        group: "{{ mgmt_user }}"
+        recurse: true
+
+  post_tasks:
+    - name: Verify tool installs
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - ansible --version
+        - terraform version
+        - gh --version
+        - git --version
+      changed_when: false
+      register: tool_versions
+
+    - name: Display tool versions
+      ansible.builtin.debug:
+        msg: "{{ item.stdout_lines[0] }}"
+      loop: "{{ tool_versions.results }}"
+
+    - name: Setup complete
+      ansible.builtin.debug:
+        msg: |
+          ============================================================
+          Management node ready at {{ inventory_hostname }}
+
+          Repo cloned to: {{ mgmt_repo_dest }}
+
+          Manual steps remaining:
+            1. gh auth login      — authenticate GitHub CLI
+            2. ssh-keygen         — generate SSH key for lo204 deploys
+            3. Run create_lo204_account.yml to provision lo204 on all nodes
+          ============================================================

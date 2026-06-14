@@ -1,0 +1,104 @@
+---
+# ==============================================================================
+# Devastator B70 bring-up - GPU DRIVER. Checks whether the running kernel binds
+# xe to the Arc Pro B70 (8086:e223); if not, installs ELRepo kernel-ml
+# (mainline) as the same-window fallback and reboots into it. Ends with a
+# containerized sycl-ls smoke test.
+#
+# Usage (from tarkin, after devastator_b70_upgrade.yml):
+#   ansible-playbook playbooks/devastator_b70_gpu.yml
+# ==============================================================================
+
+- name: B70 xe driver binding
+  hosts: devastator
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Current binding state for 8086:e223
+      ansible.builtin.command: lspci -nnk -d 8086:e223
+      register: b70
+      changed_when: false
+
+    - name: Bound already?
+      ansible.builtin.set_fact:
+        xe_bound: "{{ 'Kernel driver in use: xe' in b70.stdout }}"
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "RHEL kernel {{ ansible_kernel }} {{ 'BINDS' if xe_bound else 'does NOT bind' }} the B70"
+
+    - name: ELRepo fallback
+      when: not xe_bound
+      block:
+        # ansible-core 2.14 (tarkin) cannot fetch URLs through RHEL 10's
+        # Python 3.12 (urllib cert_file API change), so the key import and
+        # URL-install use the target's own rpm/dnf CLI instead of
+        # rpm_key/dnf-from-URL modules.
+        - name: Import ELRepo key
+          ansible.builtin.command: rpm --import https://www.elrepo.org/RPM-GPG-KEY-v2-elrepo.org
+          changed_when: true
+
+        - name: Install elrepo-release
+          ansible.builtin.command: dnf install -y https://www.elrepo.org/elrepo-release-10.el10.elrepo.noarch.rpm
+          register: elrepo_install
+          changed_when: "'already installed' not in elrepo_install.stdout"
+
+        - name: Install mainline kernel
+          ansible.builtin.dnf:
+            name: kernel-ml
+            enablerepo: elrepo-kernel
+            state: present
+
+        - name: Newest installed kernel path
+          ansible.builtin.shell: ls -1v /boot/vmlinuz-*elrepo* | tail -1
+          register: mlkernel
+          changed_when: false
+
+        - name: Set kernel-ml as default boot entry
+          ansible.builtin.command: grubby --set-default "{{ mlkernel.stdout }}"
+          changed_when: true
+
+        - name: Reboot into kernel-ml
+          ansible.builtin.reboot:
+            reboot_timeout: 1200
+
+        - name: Re-check binding
+          ansible.builtin.command: lspci -nnk -d 8086:e223
+          register: b70_after
+          changed_when: false
+
+        - name: Assert xe bound now
+          ansible.builtin.assert:
+            that: "'Kernel driver in use: xe' in b70_after.stdout"
+            fail_msg: >-
+              kernel-ml still does not bind xe. Check 'dmesg | grep -iE "xe|firmware"'
+              on devastator - if GuC/HuC firmware blobs are missing, fetch the exact
+              files dmesg names from
+              https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/xe/
+              into /lib/firmware/xe/ and reboot.
+
+    - name: Render node present
+      ansible.builtin.find:
+        paths: /dev/dri
+        patterns: 'renderD*'
+        file_type: any
+      register: render
+    - name: Assert render node
+      ansible.builtin.assert:
+        that: render.files | length >= 1
+        fail_msg: "No /dev/dri/renderD* node - xe bound but no render device; check dmesg"
+
+    - name: Containerized GPU smoke test (sycl-ls)
+      ansible.builtin.command: >-
+        docker run --rm --device /dev/dri:/dev/dri
+        intel/llm-scaler-vllm:0.14.0-b8.3.1 sycl-ls
+      register: syclls
+      changed_when: false
+
+    - name: Assert Level Zero sees the GPU
+      ansible.builtin.assert:
+        that: "'level_zero' in syclls.stdout"
+        fail_msg: "sycl-ls found no level_zero GPU: {{ syclls.stdout }}"
+    - name: Show sycl-ls
+      ansible.builtin.debug:
+        var: syclls.stdout_lines

@@ -1,0 +1,166 @@
+---
+- name: Observability stack (Prometheus + Alertmanager + pve-exporter + keepalived + Grafana)
+  hosts: observability
+  become: false
+  gather_facts: true
+  vars:
+    discord_webhook: "{{ lookup('env','OBS_DISCORD_WEBHOOK') }}"
+  tasks:
+    # ── Task 3: Prometheus + clustered Alertmanager ──────────────────────────
+    - name: Packages
+      ansible.builtin.apt:
+        name: [prometheus, prometheus-alertmanager, keepalived, python3-pip, curl, gnupg, apt-transport-https, software-properties-common]
+        update_cache: true
+        state: present
+    - name: prometheus.yml
+      ansible.builtin.template: {src: ../observability/prometheus.yml.j2, dest: /etc/prometheus/prometheus.yml, mode: '0644'}
+    - name: alert rules
+      ansible.builtin.copy: {src: ../observability/alert.rules.yml, dest: /etc/prometheus/alert.rules.yml, mode: '0644'}
+    - name: 30-day retention (override the default args)
+      ansible.builtin.copy:
+        dest: /etc/default/prometheus
+        mode: '0644'
+        content: |
+          ARGS="--storage.tsdb.retention.time=30d --web.listen-address=0.0.0.0:9090"
+    - name: alertmanager.yml
+      ansible.builtin.template: {src: ../observability/alertmanager.yml.j2, dest: /etc/prometheus/alertmanager.yml, mode: '0644'}
+    - name: alertmanager cluster args
+      ansible.builtin.copy:
+        dest: /etc/default/prometheus-alertmanager
+        mode: '0644'
+        content: |
+          ARGS="--cluster.listen-address=0.0.0.0:9094 --cluster.peer={{ peer_ip }}:9094 --web.listen-address=0.0.0.0:9093"
+    # LXC containers lack user/mount namespaces — disable the Debian unit's hardening
+    - name: Prometheus LXC systemd override dir
+      ansible.builtin.file:
+        path: /etc/systemd/system/prometheus.service.d
+        state: directory
+        mode: '0755'
+    - name: Prometheus LXC systemd override
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/prometheus.service.d/lxc.conf
+        mode: '0644'
+        content: |
+          [Service]
+          PrivateTmp=false
+          PrivateDevices=false
+          PrivateUsers=false
+          ProtectSystem=false
+          ProtectHome=false
+          ProtectKernelModules=false
+          ProtectKernelTunables=false
+          ProtectControlGroups=false
+          RestrictNamespaces=false
+          LockPersonality=false
+          MemoryDenyWriteExecute=false
+          RestrictRealtime=false
+          NoNewPrivileges=false
+          CapabilityBoundingSet=
+          AmbientCapabilities=
+    - name: Restart prometheus + alertmanager
+      ansible.builtin.systemd: {name: "{{ item }}", state: restarted, enabled: true, daemon_reload: true}
+      loop: [prometheus, prometheus-alertmanager]
+
+    # ── Task 4: pve-exporter + keepalived VIP ────────────────────────────────
+    - name: pve-exporter via pip
+      ansible.builtin.pip: {name: prometheus-pve-exporter, state: present, extra_args: --break-system-packages}
+    - name: pve-exporter config dir
+      ansible.builtin.file: {path: /etc/prometheus, state: directory, mode: '0755'}
+    - name: pve.yml
+      ansible.builtin.template: {src: ../observability/pve.yml.j2, dest: /etc/prometheus/pve.yml, mode: '0600'}
+    - name: pve-exporter systemd unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/pve-exporter.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Prometheus PVE Exporter
+          After=network.target
+          [Service]
+          ExecStart=/usr/local/bin/pve_exporter --config.file /etc/prometheus/pve.yml --web.listen-address 127.0.0.1:9221
+          Restart=on-failure
+          [Install]
+          WantedBy=multi-user.target
+    - name: keepalived config
+      ansible.builtin.template: {src: files/keepalived-obs.conf.j2, dest: /etc/keepalived/keepalived.conf, mode: '0644'}
+    - name: Enable pve-exporter + keepalived
+      ansible.builtin.systemd: {name: "{{ item }}", state: restarted, enabled: true, daemon_reload: true}
+      loop: [pve-exporter, keepalived]
+
+    # ── Task 5: Grafana + provisioned datasource/dashboards ──────────────────
+    - name: Grafana apt key
+      ansible.builtin.get_url: {url: https://apt.grafana.com/gpg.key, dest: /tmp/grafana.key, mode: '0644'}
+    - name: Dearmor Grafana GPG key
+      ansible.builtin.command: gpg --batch --yes --dearmor -o /usr/share/keyrings/grafana.gpg /tmp/grafana.key
+      args:
+        creates: /usr/share/keyrings/grafana.gpg
+    - name: Grafana repo
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/usr/share/keyrings/grafana.gpg] https://apt.grafana.com stable main"
+        filename: grafana
+        state: present
+    - name: Install Grafana
+      ansible.builtin.apt: {name: grafana, update_cache: true, state: present}
+    - name: Grafana datasource provisioning
+      ansible.builtin.copy: {src: ../observability/grafana/datasource.yml, dest: /etc/grafana/provisioning/datasources/prometheus.yml, mode: '0644'}
+    - name: Grafana dashboard provider
+      ansible.builtin.copy: {src: ../observability/grafana/dashboards.yml, dest: /etc/grafana/provisioning/dashboards/homelab.yml, mode: '0644'}
+    - name: Dashboards dir
+      ansible.builtin.file: {path: /var/lib/grafana/dashboards, state: directory, owner: grafana, group: grafana, mode: '0755'}
+    - name: Copy dashboards
+      ansible.builtin.copy: {src: "{{ item }}", dest: /var/lib/grafana/dashboards/, owner: grafana, group: grafana, mode: '0644'}
+      with_fileglob: ["../observability/grafana/dashboards/*.json"]
+    - name: Bind Grafana to LAN + set admin pw via env
+      ansible.builtin.copy:
+        dest: /etc/default/grafana-server
+        mode: '0644'
+        content: |
+          GRAFANA_USER=grafana
+          GRAFANA_GROUP=grafana
+          GRAFANA_HOME=/usr/share/grafana
+          LOG_DIR=/var/log/grafana
+          DATA_DIR=/var/lib/grafana
+          MAX_OPEN_FILES=10000
+          CONF_DIR=/etc/grafana
+          CONF_FILE=/etc/grafana/grafana.ini
+          RESTART_ON_UPGRADE=true
+          PLUGINS_DIR=/var/lib/grafana/plugins
+          PROVISIONING_CFG_DIR=/etc/grafana/provisioning
+          PID_FILE_DIR=/run/grafana
+          GF_SERVER_HTTP_ADDR=0.0.0.0
+          GF_SECURITY_ADMIN_PASSWORD={{ grafana_admin_pw }}
+    # Grafana LXC systemd override — same namespace-hardening issue as Prometheus
+    - name: Grafana LXC systemd override dir
+      ansible.builtin.file:
+        path: /etc/systemd/system/grafana-server.service.d
+        state: directory
+        mode: '0755'
+    - name: Grafana LXC systemd override
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/grafana-server.service.d/lxc.conf
+        mode: '0644'
+        content: |
+          [Service]
+          PrivateTmp=false
+          PrivateDevices=false
+          PrivateUsers=false
+          ProtectSystem=false
+          ProtectHome=false
+          ProtectKernelModules=false
+          ProtectKernelTunables=false
+          ProtectControlGroups=false
+          RestrictNamespaces=false
+          LockPersonality=false
+          MemoryDenyWriteExecute=false
+          RestrictRealtime=false
+          NoNewPrivileges=false
+          CapabilityBoundingSet=
+          AmbientCapabilities=
+          ProtectClock=false
+          ProtectHostname=false
+          ProtectKernelLogs=false
+          ProtectProc=default
+          RestrictAddressFamilies=
+          RestrictSUIDSGID=false
+    - name: Enable + start Grafana
+      ansible.builtin.systemd: {name: grafana-server, state: restarted, enabled: true, daemon_reload: true}

@@ -1,0 +1,63 @@
+---
+# Windows 11 Client Inventory
+# Static inventory for existing Windows 11 clients
+#
+# Prerequisites:
+# 1. WinRM must be configured on Windows clients (run setup_windows_winrm.ps1)
+# 2. Windows clients must be reachable on port 5986 (WinRM HTTPS)
+# 3. Store passwords securely using Ansible Vault
+#
+# Usage:
+#   ansible windows_clients -m win_ping -i inventory/windows_clients.yml
+#   ansible-playbook playbooks/windows_management.yml -i inventory/windows_clients.yml
+
+all:
+  children:
+    windows_clients:
+      hosts:
+        # Example Windows 11 clients - customize with your actual clients
+        win11-client-01:
+          ansible_host: 192.168.1.150
+
+        win11-client-02:
+          ansible_host: 192.168.1.151
+
+        # Add more Windows clients here
+        # win11-client-03:
+        #   ansible_host: 192.168.1.152
+
+      vars:
+        # Connection settings
+        ansible_connection: winrm
+        ansible_winrm_transport: ntlm
+        ansible_winrm_server_cert_validation: ignore
+        ansible_port: 5986
+        ansible_winrm_scheme: https
+
+        # Authentication
+        # IMPORTANT: Use Ansible Vault for production!
+        # Create vault file: ansible-vault create group_vars/windows/vault.yml
+        # Add to vault: vault_windows_user and vault_windows_password
+
+        # Credentials come from Ansible Vault — see ansible/group_vars/vault.yml.example
+        ansible_user: "{{ vault_windows_user }}"
+        ansible_password: "{{ vault_windows_password }}"
+
+        # WinRM settings
+        ansible_winrm_read_timeout_sec: 60
+        ansible_winrm_operation_timeout_sec: 55
+
+    # Group for workstations vs servers (optional)
+    windows_workstations:
+      hosts:
+        win11-client-01:
+        win11-client-02:
+
+    # Group by location (optional)
+    office_clients:
+      hosts:
+        win11-client-01:
+
+    home_clients:
+      hosts:
+        win11-client-02:

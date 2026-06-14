@@ -1,0 +1,40 @@
+---
+# ==============================================================================
+# Clone/refresh the repo on the control nodes, install Galaxy deps, and
+# install the failover auto-pull timer. Run AFTER deploy keys are registered.
+#
+# Usage:
+#   ansible-playbook playbooks/control_node_sync.yml -i inventory/control_nodes.yml
+# ==============================================================================
+
+- name: Sync repo and configure control nodes
+  hosts: control_nodes
+  become: false
+  gather_facts: true
+
+  vars:
+    repo_url: "git@github.com:rt-541/kuat-drive-yards.git"
+    repo_dest: "/opt/kuat-drive-yards"
+
+  tasks:
+    - name: Clone or update kuat-drive-yards
+      ansible.builtin.git:
+        repo: "{{ repo_url }}"
+        dest: "{{ repo_dest }}"
+        version: master
+        accept_hostkey: true
+        update: true
+
+    - name: Install Galaxy collections and roles
+      ansible.builtin.command:
+        cmd: ansible-galaxy install -r requirements.yml
+        chdir: "{{ repo_dest }}/ansible"
+      register: galaxy_install
+      changed_when: "'was installed successfully' in galaxy_install.stdout"
+
+    - name: Install failover auto-pull cron (failover node only)
+      ansible.builtin.cron:
+        name: "kdy-failover-pull"
+        minute: "*/10"
+        job: "cd {{ repo_dest }} && /usr/bin/git pull --ff-only >> /var/log/kdy-pull.log 2>&1"
+      when: control_role == 'failover'

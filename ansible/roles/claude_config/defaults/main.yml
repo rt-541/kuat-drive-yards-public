@@ -1,0 +1,37 @@
+---
+# ==============================================================================
+# claude_config role defaults
+# ==============================================================================
+# Deploys the user's PDE Claude config (commands / skills / settings / CLAUDE.md)
+# into ~/.claude/. The PDE repo (rt-541/personal-development-environment) is the
+# single source of truth. This role is cross-platform (RedHat/Debian/Windows).
+#
+# Curated mapping (names do NOT mirror 1:1):
+#   claude/commands/        -> ~/.claude/commands/   (additive copy)
+#   claude/skills/          -> ~/.claude/skills/     (MIRROR; PDE owns it)
+#   claude/settings.json    -> ~/.claude/settings.json (copy, backs up existing)
+#   claude/CLAUDE.md.global -> ~/.claude/CLAUDE.md   (copy)
+#
+# NEVER touched: ~/.claude/projects/ (auto-memory), plugins/, statsig/,
+# .credentials*, caches, settings.local.json. Only the 4 paths above are managed.
+
+# The OS user who actually runs Claude Code (owns ~/.claude). Tasks become this
+# user so files land in their home regardless of the connection/become user.
+claude_config_user: aschneider
+
+# PDE repo (private). Cloned/updated via SSH using the user's key — same auth
+# pattern the rest of kuat-drive-yards uses (git@github.com + accept_hostkey).
+claude_config_pde_repo_ssh: "git@github.com:rt-541/personal-development-environment.git"
+claude_config_pde_version: main
+
+# Where the PDE repo lives on the target machine (per-user).
+claude_config_pde_dest_linux: "/home/{{ claude_config_user }}/personal-development-environment"
+claude_config_pde_dest_windows: 'C:\\github\\personal-development-environment'
+
+# ~/.claude location.
+claude_config_home_linux: "/home/{{ claude_config_user }}/.claude"
+claude_config_home_windows: 'C:\\Users\\{{ claude_config_user }}\\.claude'
+
+# Pull the PDE repo before deploying. Set false to deploy from an already-present
+# checkout (e.g. local testing where the clone is managed out-of-band).
+claude_config_update_repo: true

@@ -1,0 +1,96 @@
+---
+# ==============================================================================
+# Devastator B70 bring-up - PREFLIGHT (no downtime, no host mutation beyond
+# installing the leapp tooling). Run until green before scheduling the window.
+#
+# Usage (from tarkin):
+#   cd /opt/kuat-drive-yards/ansible
+#   ansible-playbook playbooks/devastator_b70_preflight.yml
+#
+# Spec: homelab-config docs/superpowers/specs/2026-06-12-devastator-b70-bringup-design.md
+# ==============================================================================
+
+- name: B70 preflight - devastator OS / leapp readiness
+  hosts: devastator
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Source must be RHEL 9.6+
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == 'RedHat'
+          - ansible_distribution_version is version('9.6', '>=')
+          - ansible_distribution_major_version == '9'
+        fail_msg: "Expected RHEL 9.6+, got {{ ansible_distribution }} {{ ansible_distribution_version }}"
+
+    - name: RHSM subscription usable
+      ansible.builtin.command: subscription-manager status
+      register: rhsm
+      changed_when: false
+      # 'Current' = classic entitlement; 'Disabled' line appears under Simple
+      # Content Access, which is also fine for leapp.
+      failed_when: "'Overall Status: Current' not in rhsm.stdout and 'Content Access Mode is set to Simple Content Access' not in rhsm.stdout"
+
+    - name: docker-ce repo for EL10 must exist upstream
+      ansible.builtin.uri:
+        url: https://download.docker.com/linux/rhel/10/x86_64/stable/repodata/repomd.xml
+        status_code: 200
+
+    - name: Free space on /docker for models + new images (need >= 60G)
+      ansible.builtin.shell: df --output=avail -BG /docker | tail -1 | tr -dc '0-9'
+      register: docker_free
+      changed_when: false
+    - name: Assert /docker free space
+      ansible.builtin.assert:
+        that: docker_free.stdout | int >= 60
+        fail_msg: "Only {{ docker_free.stdout }}G free on /docker; need >= 60G"
+
+    - name: Install leapp tooling
+      ansible.builtin.dnf:
+        name: leapp-upgrade
+        state: present
+
+    - name: Run leapp preupgrade (takes ~10 min)
+      ansible.builtin.command: leapp preupgrade
+      register: preupgrade
+      changed_when: true
+      failed_when: false  # judged via the report below
+
+    - name: Read leapp report
+      ansible.builtin.slurp:
+        src: /var/log/leapp/leapp-report.txt
+      register: leapp_report
+
+    - name: Show report summary lines
+      ansible.builtin.debug:
+        msg: "{{ (leapp_report.content | b64decode).split('\n') | select('search', 'Risk Factor|inhibitor') | list }}"
+
+    - name: Fail if any inhibitor remains
+      ansible.builtin.assert:
+        that: "'inhibitor' not in (leapp_report.content | b64decode)"
+        fail_msg: "leapp preupgrade reports inhibitors - read /var/log/leapp/leapp-report.txt on devastator, resolve, re-run"
+
+- name: B70 preflight - incomm backup capacity
+  hosts: incomm.rt-541.io
+  become: true
+  gather_facts: false
+  vars:
+    vzdump_storage: local        # override with -e if the backup target differs
+    backup_min_free_gb: 60       # fstrim in the window shrinks the vzdump to ~28G of real data
+  tasks:
+    - name: VM 103 disk config (for the record)
+      ansible.builtin.command: qm config 103
+      register: vmcfg
+      changed_when: false
+    - name: Show VM 103 disks
+      ansible.builtin.debug:
+        msg: "{{ vmcfg.stdout_lines | select('search', '^(scsi|sata|virtio|ide)[0-9]') | list }}"
+
+    - name: Storage status
+      ansible.builtin.shell: pvesm status | awk '$1=="{{ vzdump_storage }}" {print int($6/1024/1024)}'
+      register: store_free
+      changed_when: false
+    - name: Assert backup storage free space (GB)
+      ansible.builtin.assert:
+        that: store_free.stdout | int >= backup_min_free_gb
+        fail_msg: "Storage {{ vzdump_storage }} has {{ store_free.stdout }}G free; need >= {{ backup_min_free_gb }}G (override vzdump_storage/backup_min_free_gb with -e if using another store)"

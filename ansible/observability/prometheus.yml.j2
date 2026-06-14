@@ -1,0 +1,45 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['127.0.0.1:9093']
+rule_files:
+  - /etc/prometheus/alert.rules.yml
+scrape_configs:
+  - job_name: node
+    static_configs:
+      - targets: ['192.168.1.5:9100','192.168.1.6:9100','192.168.1.214:9100','192.168.1.216:9100']
+  - job_name: smartctl
+    static_configs:
+      - targets: ['192.168.1.5:9633','192.168.1.6:9633']
+  - job_name: pve
+    static_configs:
+      - targets: ['192.168.1.5','192.168.1.6']   # the PVE nodes (queried via pve-exporter below)
+    metrics_path: /pve
+    params: {module: [default]}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: 127.0.0.1:9221    # local pve-exporter does the API call
+  # Scrape both Kuma instances directly (per-instance API keys; the VIP would
+  # break basic_auth on failover since each instance has its own key DB).
+  - job_name: kuma-sienar
+    metrics_path: /metrics
+    basic_auth: {username: prometheus, password: '{{ kuma_sienar_key }}'}
+    static_configs:
+      - targets: ['192.168.1.13:3001']
+  - job_name: kuma-incomm
+    metrics_path: /metrics
+    basic_auth: {username: prometheus, password: '{{ kuma_incomm_key }}'}
+    static_configs:
+      - targets: ['192.168.1.15:3001']
+  - job_name: vllm
+    static_configs:
+      - targets: ['192.168.1.216:8000']
+        labels:
+          instance: devastator-b70

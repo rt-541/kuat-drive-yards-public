@@ -1,0 +1,142 @@
+---
+# Linux CIS Hardening Configuration (Level 1)
+# These variables configure the Ansible Lockdown CIS roles
+
+# ==============================================================================
+# General CIS Settings
+# ==============================================================================
+
+# CIS Level (1 = Level 1, 2 = Level 2)
+cis_level: 1
+
+# Apply Level 1 Profile
+ubuntu22cis_level_1: true
+
+# Apply Level 2 Profile (more restrictive, may break applications)
+ubuntu22cis_level_2: false
+
+# Rule Levels
+ubuntu22cis_apply_level_1_profile: true
+ubuntu22cis_apply_level_2_profile: false
+
+# ==============================================================================
+# Section 1: Initial Setup
+# ==============================================================================
+
+# Filesystem Configuration
+ubuntu22cis_rule_1_1_1_1: true  # Ensure mounting of cramfs filesystems is disabled
+ubuntu22cis_rule_1_1_1_2: true  # Ensure mounting of freevxfs filesystems is disabled
+ubuntu22cis_rule_1_1_1_3: true  # Ensure mounting of jffs2 filesystems is disabled
+ubuntu22cis_rule_1_1_1_4: true  # Ensure mounting of hfs filesystems is disabled
+ubuntu22cis_rule_1_1_1_5: true  # Ensure mounting of hfsplus filesystems is disabled
+ubuntu22cis_rule_1_1_1_6: true  # Ensure mounting of udf filesystems is disabled
+
+# Software Updates
+ubuntu22cis_rule_1_8_1: true    # Ensure GNOME Display Manager is removed
+ubuntu22cis_rule_1_8_2: true    # Ensure GDM login banner is configured
+
+# ==============================================================================
+# Section 3: Network Configuration
+# ==============================================================================
+
+# Network Parameters
+ubuntu22cis_rule_3_1_1: true    # Disable IP forwarding (except for K8s nodes)
+ubuntu22cis_rule_3_1_2: true    # Disable packet redirect sending
+
+# Firewall Configuration
+ubuntu22cis_firewall: ufw
+ubuntu22cis_setup_firewall: true
+ubuntu22cis_firewall_default_deny: true
+
+# Allowed SSH port
+ubuntu22cis_ssh_port: 22
+
+# ==============================================================================
+# Section 4: Logging and Auditing
+# ==============================================================================
+
+# Auditd Configuration
+ubuntu22cis_rule_4_1_1_1: true  # Ensure auditd is installed
+ubuntu22cis_rule_4_1_1_2: true  # Ensure auditd service is enabled
+ubuntu22cis_rule_4_1_1_3: true  # Ensure auditing for processes that start prior to auditd is enabled
+ubuntu22cis_rule_4_1_1_4: true  # Ensure audit_backlog_limit is sufficient
+
+# Auditd Rules
+ubuntu22cis_auditd_enable: true
+ubuntu22cis_auditd_max_log_file: 8
+ubuntu22cis_auditd_max_log_file_action: keep_logs
+ubuntu22cis_auditd_space_left_action: email
+ubuntu22cis_auditd_admin_space_left_action: halt
+
+# ==============================================================================
+# Section 5: Access, Authentication and Authorization
+# ==============================================================================
+
+# SSH Configuration
+ubuntu22cis_rule_5_2_1: true    # Ensure permissions on /etc/ssh/sshd_config are configured
+ubuntu22cis_rule_5_2_4: true    # Ensure SSH X11 forwarding is disabled
+ubuntu22cis_rule_5_2_5: true    # Ensure SSH MaxAuthTries is set to 4 or less
+ubuntu22cis_rule_5_2_6: true    # Ensure SSH IgnoreRhosts is enabled
+ubuntu22cis_rule_5_2_7: true    # Ensure SSH HostbasedAuthentication is disabled
+ubuntu22cis_rule_5_2_8: true    # Ensure SSH root login is disabled
+ubuntu22cis_rule_5_2_9: true    # Ensure SSH PermitEmptyPasswords is disabled
+ubuntu22cis_rule_5_2_10: true   # Ensure SSH PermitUserEnvironment is disabled
+ubuntu22cis_rule_5_2_13: true   # Ensure only strong ciphers are used
+ubuntu22cis_rule_5_2_14: true   # Ensure only strong MAC algorithms are used
+ubuntu22cis_rule_5_2_15: true   # Ensure only strong Key Exchange algorithms are used
+
+# Password Configuration
+ubuntu22cis_rule_5_3_1: true    # Ensure password creation requirements are configured
+ubuntu22cis_rule_5_3_2: true    # Ensure lockout for failed password attempts is configured
+ubuntu22cis_rule_5_3_3: true    # Ensure password reuse is limited
+ubuntu22cis_rule_5_3_4: true    # Ensure password hashing algorithm is SHA-512
+
+# Password Policy
+ubuntu22cis_pwquality:
+  minlen: 14
+  dcredit: -1
+  ucredit: -1
+  ocredit: -1
+  lcredit: -1
+
+# Account Lockout
+ubuntu22cis_pam_faillock:
+  deny: 5
+  unlock_time: 900
+  fail_interval: 900
+
+# ==============================================================================
+# Section 6: System Maintenance
+# ==============================================================================
+
+# File Permissions
+ubuntu22cis_rule_6_1_1: true    # Audit system file permissions
+ubuntu22cis_rule_6_1_10: true   # Ensure no world writable files exist
+ubuntu22cis_rule_6_1_11: true   # Ensure no unowned files or directories exist
+ubuntu22cis_rule_6_1_12: true   # Ensure no ungrouped files or directories exist
+
+# User and Group Settings
+ubuntu22cis_rule_6_2_1: true    # Ensure password fields are not empty
+ubuntu22cis_rule_6_2_2: true    # Ensure root is the only UID 0 account
+
+# ==============================================================================
+# Exclusions and Customizations
+# ==============================================================================
+
+# Skip rules that might break cloud-init or Terraform provisioning
+ubuntu22cis_skip_for_automation:
+  - "1.5.3"  # Don't require interactive boot
+  - "4.1.1.1"  # Keep auditd config manageable
+
+# Services to keep enabled (won't be disabled by hardening)
+ubuntu22cis_required_services:
+  - sshd
+  - qemu-guest-agent
+  - systemd-timesyncd
+
+# Packages to keep installed
+ubuntu22cis_required_packages:
+  - openssh-server
+  - qemu-guest-agent
+  - cloud-init
+  - python3

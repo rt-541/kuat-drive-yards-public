@@ -1,0 +1,308 @@
+---
+# Kubernetes Node CIS Hardening Playbook
+# Applies CIS benchmark hardening with Kubernetes-specific configurations
+# Usage: ansible-playbook -i inventory/ playbooks/k8s_cis_hardening.yml --extra-vars "node_type=control-plane"
+
+- name: Apply CIS Hardening to Kubernetes Nodes
+  hosts: "{{ target_host | default('all') }}"
+  become: true
+  gather_facts: true
+
+  vars:
+    ansible_python_interpreter: "{{ ansible_python_interpreter | default('/usr/bin/python3') }}"
+    cis_level: "{{ cis_level | default(1) }}"
+    node_type: "{{ node_type | default('worker') }}"  # control-plane or worker
+
+  pre_tasks:
+    - name: Display hardening information
+      ansible.builtin.debug:
+        msg:
+          - "================================================"
+          - "Kubernetes Node CIS Hardening"
+          - "Target: {{ inventory_hostname }}"
+          - "Node Type: {{ node_type }}"
+          - "OS: {{ ansible_distribution }} {{ ansible_distribution_version }}"
+          - "================================================"
+
+    - name: Ensure system is up to date
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_os_family == "Debian"
+
+    - name: Install required packages for K8s
+      ansible.builtin.apt:
+        name:
+          - python3
+          - python3-apt
+          - acl
+          - auditd
+          - aide
+          - socat
+          - conntrack
+          - ipset
+        state: present
+      when: ansible_os_family == "Debian"
+
+  tasks:
+    # ==========================================================================
+    # Pre-Hardening K8s Configuration
+    # ==========================================================================
+    - name: Load kernel modules for Kubernetes
+      community.general.modprobe:
+        name: "{{ item }}"
+        state: present
+        persistent: present
+      loop:
+        - overlay
+        - br_netfilter
+
+    - name: Configure sysctl parameters for Kubernetes
+      ansible.posix.sysctl:
+        name: "{{ item.key }}"
+        value: "{{ item.value }}"
+        state: present
+        sysctl_set: true
+        reload: true
+      loop:
+        - { key: 'net.bridge.bridge-nf-call-iptables', value: '1' }
+        - { key: 'net.bridge.bridge-nf-call-ip6tables', value: '1' }
+        - { key: 'net.ipv4.ip_forward', value: '1' }
+        - { key: 'net.ipv4.conf.all.forwarding', value: '1' }
+        - { key: 'fs.inotify.max_user_watches', value: '524288' }
+        - { key: 'fs.inotify.max_user_instances', value: '512' }
+        - { key: 'vm.max_map_count', value: '262144' }
+
+    - name: Disable swap (K8s requirement)
+      ansible.builtin.command: swapoff -a
+      changed_when: false
+      ignore_errors: true
+
+    - name: Remove swap from fstab
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '.*swap.*'
+        state: absent
+
+    # ==========================================================================
+    # Apply Base Linux CIS Hardening (with K8s overrides)
+    # ==========================================================================
+    - name: Include Linux CIS hardening playbook
+      ansible.builtin.include_tasks: linux_cis_hardening.yml
+      vars:
+        # Override network settings for K8s
+        ubuntu22cis_rule_3_1_1: false  # Allow IP forwarding
+
+    # ==========================================================================
+    # K8s-Specific Firewall Rules
+    # ==========================================================================
+    - name: Configure firewall for Kubernetes
+      block:
+        - name: Allow Kubernetes API Server (Control Plane)
+          community.general.ufw:
+            rule: allow
+            port: "6443"
+            proto: tcp
+            comment: "Kubernetes API Server"
+          when: node_type == "control-plane"
+
+        - name: Allow etcd (Control Plane)
+          community.general.ufw:
+            rule: allow
+            port: "2379:2380"
+            proto: tcp
+            comment: "etcd server"
+          when: node_type == "control-plane"
+
+        - name: Allow Kubelet API
+          community.general.ufw:
+            rule: allow
+            port: "10250"
+            proto: tcp
+            comment: "Kubelet API"
+
+        - name: Allow kube-scheduler (Control Plane)
+          community.general.ufw:
+            rule: allow
+            port: "10259"
+            proto: tcp
+            comment: "kube-scheduler"
+          when: node_type == "control-plane"
+
+        - name: Allow kube-controller-manager (Control Plane)
+          community.general.ufw:
+            rule: allow
+            port: "10257"
+            proto: tcp
+            comment: "kube-controller-manager"
+          when: node_type == "control-plane"
+
+        - name: Allow NodePort Services (Worker)
+          community.general.ufw:
+            rule: allow
+            port: "30000:32767"
+            proto: tcp
+            comment: "NodePort Services"
+          when: node_type == "worker"
+
+        - name: Allow Calico BGP
+          community.general.ufw:
+            rule: allow
+            port: "179"
+            proto: tcp
+            comment: "Calico BGP"
+
+        - name: Allow Calico VXLAN
+          community.general.ufw:
+            rule: allow
+            port: "4789"
+            proto: udp
+            comment: "Calico VXLAN"
+
+      when: ansible_os_family == "Debian"
+
+    # ==========================================================================
+    # K8s-Specific Audit Rules
+    # ==========================================================================
+    - name: Configure auditd rules for Kubernetes
+      ansible.builtin.blockinfile:
+        path: /etc/audit/rules.d/k8s.rules
+        create: true
+        mode: '0640'
+        block: |
+          # Kubernetes Configuration Changes
+          -w /etc/kubernetes/ -p wa -k kubernetes-config
+          -w /var/lib/kubelet/ -p wa -k kubelet-config
+          -w /etc/cni/ -p wa -k cni-config
+          -w /opt/cni/bin/ -p x -k cni-bin
+
+          # etcd Data (Control Plane only)
+          -w /var/lib/etcd/ -p wa -k etcd-data
+
+          # Kubernetes Binaries
+          -w /usr/bin/kubectl -p x -k kubectl-usage
+          -w /usr/bin/kubeadm -p x -k kubeadm-usage
+          -w /usr/bin/kubelet -p x -k kubelet-usage
+
+          # Container Runtime
+          -w /usr/bin/containerd -p x -k containerd-usage
+          -w /etc/containerd/config.toml -p wa -k containerd-config
+      notify: reload auditd
+
+    # ==========================================================================
+    # Containerd Hardening
+    # ==========================================================================
+    - name: Ensure containerd is configured securely
+      block:
+        - name: Create containerd config directory
+          ansible.builtin.file:
+            path: /etc/containerd
+            state: directory
+            mode: '0755'
+
+        - name: Generate default containerd config
+          ansible.builtin.shell: containerd config default > /etc/containerd/config.toml
+          args:
+            creates: /etc/containerd/config.toml
+
+        - name: Enable SystemdCgroup in containerd
+          ansible.builtin.lineinfile:
+            path: /etc/containerd/config.toml
+            regexp: '^\s*SystemdCgroup\s*='
+            line: '            SystemdCgroup = true'
+            state: present
+          notify: restart containerd
+
+        - name: Ensure containerd is running
+          ansible.builtin.service:
+            name: containerd
+            state: started
+            enabled: true
+
+    # ==========================================================================
+    # Kubelet Configuration Hardening
+    # ==========================================================================
+    - name: Create kubelet configuration directory
+      ansible.builtin.file:
+        path: /var/lib/kubelet
+        state: directory
+        mode: '0755'
+
+    - name: Configure kubelet securely
+      ansible.builtin.copy:
+        content: |
+          apiVersion: kubelet.config.k8s.io/v1beta1
+          kind: KubeletConfiguration
+          authentication:
+            anonymous:
+              enabled: false
+            webhook:
+              enabled: true
+            x509:
+              clientCAFile: /etc/kubernetes/pki/ca.crt
+          authorization:
+            mode: Webhook
+          tlsCertFile: /var/lib/kubelet/pki/kubelet.crt
+          tlsPrivateKeyFile: /var/lib/kubelet/pki/kubelet.key
+          rotateCertificates: true
+          protectKernelDefaults: true
+          makeIPTablesUtilChains: true
+          eventRecordQPS: 0
+          tlsCipherSuites:
+            - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+            - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+            - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+            - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+        dest: /var/lib/kubelet/config.yaml
+        mode: '0644'
+
+  post_tasks:
+    - name: Generate K8s hardening report
+      ansible.builtin.debug:
+        msg:
+          - "========================================================"
+          - "Kubernetes Node CIS Hardening Completed Successfully!"
+          - "System: {{ inventory_hostname }}"
+          - "Node Type: {{ node_type }}"
+          - "Date: {{ ansible_date_time.iso8601 }}"
+          - "CIS Level Applied: {{ cis_level }}"
+          - "========================================================"
+          - ""
+          - "Next Steps:"
+          - "1. Verify kernel modules: lsmod | grep -E 'overlay|br_netfilter'"
+          - "2. Check sysctl: sysctl net.bridge.bridge-nf-call-iptables"
+          - "3. Verify swap is off: free -h"
+          - "4. Check containerd: systemctl status containerd"
+          - "5. Test kubelet: systemctl status kubelet"
+          - "========================================================"
+
+    - name: Create K8s hardening completion marker
+      ansible.builtin.copy:
+        content: |
+          Kubernetes Node CIS Hardening Applied
+          =====================================
+          Date: {{ ansible_date_time.iso8601 }}
+          Node Type: {{ node_type }}
+          Level: {{ cis_level }}
+          OS: {{ ansible_distribution }} {{ ansible_distribution_version }}
+          Hostname: {{ inventory_hostname }}
+          Applied by: Ansible
+
+          Verification Commands:
+          - kubectl get nodes
+          - systemctl status kubelet
+          - systemctl status containerd
+          - journalctl -u kubelet -f
+        dest: /etc/k8s-cis-hardening-applied
+        mode: '0644'
+
+  handlers:
+    - name: reload auditd
+      ansible.builtin.service:
+        name: auditd
+        state: reloaded
+
+    - name: restart containerd
+      ansible.builtin.service:
+        name: containerd
+        state: restarted

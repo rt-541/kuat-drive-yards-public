@@ -1,0 +1,34 @@
+---
+- name: Assert supported OS
+  ansible.builtin.assert:
+    that: ansible_os_family in ["RedHat", "Debian", "Windows"]
+    fail_msg: "dev_workstation role supports RedHat, Debian, and Windows. Found: {{ ansible_os_family }}"
+
+- name: Load OS-specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+- name: Set up repositories
+  ansible.builtin.include_tasks: "repos_{{ ansible_os_family }}.yml"
+
+- name: Install packages (Linux)
+  ansible.builtin.include_tasks: packages.yml
+  when: ansible_os_family in ["RedHat", "Debian"]
+
+- name: Install packages (Windows)
+  ansible.builtin.include_tasks: packages_Windows.yml
+  when: ansible_os_family == "Windows"
+
+- name: Install Flatpak apps (Linux, non-headless only)
+  ansible.builtin.include_tasks: flatpak.yml
+  when:
+    - ansible_os_family in ["RedHat", "Debian"]
+    - not dev_workstation_headless | bool
+
+- name: Post-install configuration
+  ansible.builtin.include_tasks: post_install.yml
+
+- name: Deploy PDE Claude config to ~/.claude
+  ansible.builtin.include_role:
+    name: claude_config
+  when: dev_workstation_install_claude_code | bool
+  tags: [claude_config]

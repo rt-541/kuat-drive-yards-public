@@ -1,0 +1,16 @@
+---
+# ==============================================================================
+# Package installation — Windows (Chocolatey)
+# ==============================================================================
+
+- name: Install core packages via Chocolatey
+  ansible.windows.win_chocolatey:
+    name: "{{ dev_workstation_packages }}"
+    state: present
+
+- name: Install optional packages via Chocolatey
+  ansible.windows.win_chocolatey:
+    name: "{{ item.name }}"
+    state: present
+  loop: "{{ dev_workstation_packages_optional }}"
+  when: item.enabled | bool

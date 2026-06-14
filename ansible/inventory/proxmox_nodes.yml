@@ -1,0 +1,26 @@
+---
+# Proxmox Node Inventory
+# Used for direct node management tasks (template creation, storage, etc.)
+#
+# Usage:
+#   ansible proxmox_nodes -m ping -i inventory/proxmox_nodes.yml
+#   ansible-playbook playbooks/create_proxmox_template.yml -i inventory/proxmox_nodes.yml
+
+all:
+  children:
+    proxmox_nodes:
+      hosts:
+        sienar.rt-541.io:
+          ansible_host: 192.168.1.5
+          proxmox_vmid_template: 9000
+
+        incomm.rt-541.io:
+          ansible_host: 192.168.1.6
+          proxmox_vmid_template: 9000
+          # Reach incomm through sienar as a bastion/jump host
+          ansible_ssh_common_args: '-o ProxyJump=lo204@192.168.1.5'
+
+      vars:
+        ansible_user: lo204
+        ansible_become: true
+        ansible_become_method: sudo

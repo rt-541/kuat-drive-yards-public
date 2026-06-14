@@ -1,0 +1,104 @@
+---
+- name: Install Uptime Kuma (native) on the monitor LXCs
+  hosts: monitors
+  become: false
+  gather_facts: true
+
+  tasks:
+    - name: Base packages
+      ansible.builtin.apt:
+        name: [git, curl, ca-certificates, gnupg, python3, python3-pip, keepalived]
+        update_cache: true
+        state: present
+
+    - name: Add NodeSource 20.x repo + install Node
+      ansible.builtin.shell: |
+        set -euo pipefail
+        curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+        apt-get install -y nodejs
+      args:
+        executable: /bin/bash
+        creates: /usr/bin/node
+
+    - name: Clone Uptime Kuma
+      ansible.builtin.git:
+        repo: https://github.com/louislam/uptime-kuma.git
+        dest: /opt/uptime-kuma
+        version: "1.23.17"
+        depth: 1
+
+    - name: Build/setup Uptime Kuma (npm run setup)
+      ansible.builtin.command:
+        cmd: npm run setup
+        chdir: /opt/uptime-kuma
+        creates: /opt/uptime-kuma/dist
+
+    - name: Install systemd unit
+      ansible.builtin.copy:
+        src: files/kuma.service
+        dest: /etc/systemd/system/uptime-kuma.service
+        mode: "0644"
+
+    - name: Enable + start Uptime Kuma
+      ansible.builtin.systemd:
+        name: uptime-kuma
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: keepalived config
+      ansible.builtin.template:
+        src: files/keepalived-kuma.conf.j2
+        dest: /etc/keepalived/keepalived.conf
+        mode: "0644"
+
+    - name: notify script
+      ansible.builtin.copy:
+        src: files/kuma_notify.sh
+        dest: /usr/local/bin/kuma_notify.sh
+        mode: "0755"
+
+    - name: Ensure /opt/kuma-config exists
+      ansible.builtin.file:
+        path: /opt/kuma-config
+        state: directory
+        mode: "0755"
+
+    - name: Enable + start keepalived
+      ansible.builtin.systemd:
+        name: keepalived
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    # --- Dynamic container reconciler ---
+
+    - name: Install uptime-kuma-api Python package
+      ansible.builtin.pip:
+        name: "uptime-kuma-api==1.2.1"
+        state: present
+
+    - name: Deploy reconcile.py
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../monitors/reconcile.py"
+        dest: /opt/kuma-config/reconcile.py
+        mode: "0755"
+
+    - name: Install kuma-reconcile systemd service unit
+      ansible.builtin.copy:
+        src: files/kuma-reconcile.service
+        dest: /etc/systemd/system/kuma-reconcile.service
+        mode: "0644"
+
+    - name: Install kuma-reconcile systemd timer unit
+      ansible.builtin.copy:
+        src: files/kuma-reconcile.timer
+        dest: /etc/systemd/system/kuma-reconcile.timer
+        mode: "0644"
+
+    - name: Enable + start kuma-reconcile timer
+      ansible.builtin.systemd:
+        name: kuma-reconcile.timer
+        enabled: true
+        state: started
+        daemon_reload: true

@@ -1,0 +1,102 @@
+---
+# ==============================================================================
+# Deploy PDE Claude config -> ~/.claude (Linux/RHEL)
+# ==============================================================================
+# All file ops run as the Claude user (become_user) so they land in that user's
+# home and use that user's SSH key for the private PDE clone.
+
+- name: Pull PDE repo (Linux)
+  become: true
+  become_user: "{{ claude_config_user }}"
+  ansible.builtin.git:
+    repo: "{{ claude_config_pde_repo_ssh }}"
+    dest: "{{ claude_config_pde_dest_linux }}"
+    version: "{{ claude_config_pde_version }}"
+    update: true
+    accept_hostkey: true
+  when: claude_config_update_repo | bool
+
+- name: Set PDE claude/ source dir (Linux)
+  ansible.builtin.set_fact:
+    _claude_src: "{{ claude_config_pde_dest_linux }}/claude"
+
+- name: Ensure ~/.claude exists (Linux)
+  become: true
+  become_user: "{{ claude_config_user }}"
+  ansible.builtin.file:
+    path: "{{ claude_config_home_linux }}"
+    state: directory
+    mode: "0755"
+
+# --- commands: additive copy ------------------------------------------------
+- name: Ensure ~/.claude/commands exists (Linux)
+  become: true
+  become_user: "{{ claude_config_user }}"
+  ansible.builtin.file:
+    path: "{{ claude_config_home_linux }}/commands"
+    state: directory
+    mode: "0755"
+
+# Additive sync (no delete): copies new/changed command files, leaves any
+# machine-local commands in place, and does NOT touch the dest dir's mode
+# (unlike copy, which flips it to the file mode and breaks idempotency).
+- name: Sync PDE commands -> ~/.claude/commands (additive, Linux)
+  become: true
+  become_user: "{{ claude_config_user }}"
+  ansible.posix.synchronize:
+    src: "{{ _claude_src }}/commands/"
+    dest: "{{ claude_config_home_linux }}/commands/"
+    delete: false
+    recursive: true
+    archive: false
+    checksum: true
+    times: false
+  delegate_to: "{{ inventory_hostname }}"
+
+# --- skills: MIRROR (PDE owns ~/.claude/skills entirely) ---------------------
+# synchronize with delete:true scoped ONLY to the skills subtree. Nothing
+# outside ~/.claude/skills/ is affected.
+- name: Ensure ~/.claude/skills exists (Linux)
+  become: true
+  become_user: "{{ claude_config_user }}"
+  ansible.builtin.file:
+    path: "{{ claude_config_home_linux }}/skills"
+    state: directory
+    mode: "0755"
+
+- name: Mirror PDE skills -> ~/.claude/skills (delete extras, Linux)
+  become: true
+  become_user: "{{ claude_config_user }}"
+  ansible.posix.synchronize:
+    src: "{{ _claude_src }}/skills/"
+    dest: "{{ claude_config_home_linux }}/skills/"
+    delete: true
+    recursive: true
+    archive: false
+    checksum: true
+    times: false
+  delegate_to: "{{ inventory_hostname }}"
+
+# --- settings.json: copy, backing up the existing one ------------------------
+- name: Deploy PDE settings.json -> ~/.claude/settings.json (backup existing, Linux)
+  become: true
+  become_user: "{{ claude_config_user }}"
+  ansible.builtin.copy:
+    src: "{{ _claude_src }}/settings.json"
+    dest: "{{ claude_config_home_linux }}/settings.json"
+    remote_src: true
+    mode: "0644"
+    backup: true
+  # NOTE: machine-local overrides belong in ~/.claude/settings.local.json,
+  # which Claude Code merges and this role MUST NOT touch.
+
+# --- CLAUDE.md.global -> ~/.claude/CLAUDE.md ---------------------------------
+- name: Deploy PDE CLAUDE.md.global -> ~/.claude/CLAUDE.md (backup existing, Linux)
+  become: true
+  become_user: "{{ claude_config_user }}"
+  ansible.builtin.copy:
+    src: "{{ _claude_src }}/CLAUDE.md.global"
+    dest: "{{ claude_config_home_linux }}/CLAUDE.md"
+    remote_src: true
+    mode: "0644"
+    backup: true

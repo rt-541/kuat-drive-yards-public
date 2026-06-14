@@ -1,0 +1,56 @@
+groups:
+  - name: host
+    rules:
+      - alert: ExporterDown
+        expr: up == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.job }} target {{ $labels.instance }} is DOWN"}
+      - alert: DiskFull
+        # /docker/plex/media is a Plex media array that lives near-full by design;
+        # it has its own higher-threshold MediaDiskFull/MediaDiskCritical rules below.
+        expr: (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay", mountpoint!="/docker/plex/media"} / node_filesystem_size_bytes) > 0.85
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "Disk >85% on {{ $labels.instance }} {{ $labels.mountpoint }}"}
+      - alert: MediaDiskFull
+        # Banded 95-98% so it doesn't double-fire with MediaDiskCritical.
+        expr: (1 - node_filesystem_avail_bytes{mountpoint="/docker/plex/media"} / node_filesystem_size_bytes) > 0.95 < 0.98
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "Media disk >95% on {{ $labels.instance }} {{ $labels.mountpoint }}"}
+      - alert: MediaDiskCritical
+        expr: (1 - node_filesystem_avail_bytes{mountpoint="/docker/plex/media"} / node_filesystem_size_bytes) > 0.98
+        for: 10m
+        labels: {severity: critical}
+        annotations: {summary: "Media disk >98% on {{ $labels.instance }} {{ $labels.mountpoint }}"}
+      - alert: MemoryHigh
+        expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 0.90
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "RAM >90% on {{ $labels.instance }}"}
+      - alert: SmartFailing
+        expr: smartctl_device_smart_status == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "SMART health FAIL on {{ $labels.instance }} {{ $labels.device }}"}
+      # Exclude lvmthin pools (local-lvm, data_lvmt_m2): thin pools overprovision by
+      # design, so >90% "usage" is expected and not actionable. Only alert on real
+      # (dir / thick-lvm) storages. Negative matcher on both vectors so labels still join.
+      - alert: PveStorageHigh
+        expr: (pve_disk_usage_bytes{id!~"storage/[^/]+/(local-lvm|data_lvmt_m2)"} / pve_disk_size_bytes{id!~"storage/[^/]+/(local-lvm|data_lvmt_m2)"}) > 0.90
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "PVE storage >90% {{ $labels.id }} on {{ $labels.instance }}"}
+      - alert: VLLMQueueBacklog
+        expr: vllm:num_requests_waiting > 5
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "vLLM queue backlog on the B70"
+          description: "{{ $value }} requests waiting for >10m - friends are queuing; consider the CPU fallback or capacity."
+      - alert: VLLMDown
+        expr: up{job="vllm"} == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "vLLM scrape target down"}

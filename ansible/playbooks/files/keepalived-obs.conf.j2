@@ -1,0 +1,19 @@
+global_defs { router_id {{ inventory_hostname }}; script_user root; enable_script_security }
+vrrp_script chk_grafana {
+    script "/usr/bin/curl -sf -o /dev/null http://127.0.0.1:3000/api/health"
+    interval 5
+    timeout 4
+    rise 2
+    fall 2
+    weight -60
+}
+vrrp_instance VI_OBS {
+    state {{ keepalived_state }}
+    interface eth0
+    virtual_router_id 55
+    priority {{ keepalived_priority }}
+    advert_int 1
+    authentication { auth_type PASS; auth_pass {{ vault_keepalived_obs_pass }} }
+    virtual_ipaddress { 192.168.1.17/24 dev eth0 label eth0:vip }
+    track_script { chk_grafana }
+}

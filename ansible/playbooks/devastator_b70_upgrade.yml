@@ -1,0 +1,234 @@
+---
+# ==============================================================================
+# Devastator B70 bring-up - UPGRADE WINDOW. Stops every compose stack, takes a
+# stopped vzdump of VM 103 from incomm (full rollback point), then leapp
+# 9.6 -> 10, dnf update to current 10.x, and brings the stacks back.
+#
+# REQUIRES: green devastator_b70_preflight.yml run first.
+# DOWNTIME: Plex, rollback Pi-hole, devastator Traefik, exporters for the
+#           duration (backup ~30-60 min + leapp ~60-90 min).
+#
+# Usage (from tarkin):
+#   ansible-playbook playbooks/devastator_b70_upgrade.yml -e confirm=yes
+# ==============================================================================
+
+- name: Gate
+  hosts: devastator
+  gather_facts: false
+  tasks:
+    - name: Refuse to run without explicit confirmation
+      ansible.builtin.assert:
+        that: confirm | default('no') == 'yes'
+        fail_msg: "Pass -e confirm=yes to run the upgrade window"
+
+- name: Stop all compose stacks on devastator
+  hosts: devastator
+  become: true
+  gather_facts: false
+  vars:
+    compose_root: /docker/homelab-config/devastator/composed-apps
+    stacks: [plex, pihole, traefik, node-exporter, docker-socket-proxy]
+  tasks:
+    - name: docker compose down each stack
+      ansible.builtin.command:
+        cmd: docker compose down
+        chdir: "{{ compose_root }}/{{ item }}"
+      loop: "{{ stacks }}"
+      register: downs
+      changed_when: true
+      failed_when: downs is failed and 'no configuration file' not in (downs.stderr | default(''))
+
+    - name: Nothing left running
+      ansible.builtin.command: docker ps -q
+      register: leftover
+      changed_when: false
+    - name: Assert no containers
+      ansible.builtin.assert:
+        that: leftover.stdout == ''
+        fail_msg: "Containers still running: re-check before powering off"
+
+    # The Plex NFS docker volume is leapp's one remaining inhibitor; with the
+    # stacks down it can be unmounted. Docker only remounts it when a container
+    # using it starts, and all containers are gone until the post-upgrade play.
+    - name: Unmount any NFS mounts (leapp inhibitor)
+      ansible.builtin.shell: |
+        for m in $(findmnt -t nfs,nfs4 -n -o TARGET); do umount "$m"; done
+        findmnt -t nfs,nfs4 -n -o TARGET | wc -l
+      register: nfs_left
+      changed_when: true
+    - name: Assert no NFS mounts remain
+      ansible.builtin.assert:
+        that: nfs_left.stdout_lines[-1] == '0'
+        fail_msg: "NFS still mounted - leapp will inhibit"
+
+- name: Enable discard on VM 103 disk (so fstrim can shrink the backup)
+  hosts: incomm.rt-541.io
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Current scsi0 value
+      ansible.builtin.shell: qm config 103 | awk '/^scsi0:/ {print $2}'
+      register: scsi0
+      changed_when: false
+
+    - name: Add discard=on (skip if already set)
+      ansible.builtin.command: qm set 103 --scsi0 "{{ scsi0.stdout }},discard=on"
+      when: "'discard=on' not in scsi0.stdout"
+      changed_when: true
+
+    - name: Stop/start cycle so discard takes effect
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - qm shutdown 103 --timeout 300
+        - qm start 103
+      when: "'discard=on' not in scsi0.stdout"
+      changed_when: true
+
+- name: Trim the guest filesystems
+  hosts: devastator
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Wait for devastator
+      ansible.builtin.wait_for_connection:
+        timeout: 600
+    - name: fstrim all filesystems (releases stale thin-pool blocks)
+      ansible.builtin.command: fstrim -av
+      register: trim
+      changed_when: true
+    - name: Show trim results
+      ansible.builtin.debug:
+        var: trim.stdout_lines
+
+- name: Stopped vzdump of VM 103 from incomm
+  hosts: incomm.rt-541.io
+  become: true
+  gather_facts: false
+  vars:
+    vzdump_storage: local
+  tasks:
+    - name: Backup (VM restarted by rescue if anything fails)
+      block:
+        - name: Shut down VM 103
+          ansible.builtin.command: qm shutdown 103 --timeout 300
+          changed_when: true
+
+        - name: Wait for stopped
+          ansible.builtin.command: qm status 103
+          register: vmstat
+          until: "'stopped' in vmstat.stdout"
+          retries: 30
+          delay: 10
+          changed_when: false
+
+        - name: vzdump VM 103 (stop mode; async up to 2h)
+          ansible.builtin.command: >-
+            vzdump 103 --mode stop --storage {{ vzdump_storage }}
+            --compress zstd --notes-template 'pre-leapp-B70-{{ now(utc=true, fmt="%Y-%m-%d") }}'
+          async: 7200
+          poll: 60
+          changed_when: true
+      rescue:
+        - name: Backup failed - restart VM 103 so services return, then abort
+          ansible.builtin.command: qm start 103
+          changed_when: true
+        - name: Abort the window
+          ansible.builtin.fail:
+            msg: "vzdump failed; VM 103 restarted; window aborted with no changes made"
+
+    - name: Start VM 103
+      ansible.builtin.command: qm start 103
+      changed_when: true
+
+- name: Leapp upgrade on devastator
+  hosts: devastator
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Wait for devastator to come back
+      ansible.builtin.wait_for_connection:
+        timeout: 600
+
+    - name: Re-check NFS is not mounted (nothing should have remounted it)
+      ansible.builtin.shell: findmnt -t nfs,nfs4 -n -o TARGET | wc -l
+      register: nfs_check
+      changed_when: false
+    - name: Assert no NFS
+      ansible.builtin.assert:
+        that: nfs_check.stdout == '0'
+        fail_msg: "NFS remounted after reboot - unmount before leapp"
+
+    - name: Disable third-party repos during the upgrade
+      ansible.builtin.command: dnf config-manager --set-disabled docker-ce-stable
+      changed_when: true
+
+    - name: Gather facts (already-upgraded guard, makes re-runs safe)
+      ansible.builtin.setup:
+
+    - name: Leapp (skipped if this is a re-run already on RHEL 10)
+      when: ansible_distribution_major_version == '9'
+      block:
+        - name: leapp upgrade (async, up to 2h; no Lightspeed auto-registration)
+          ansible.builtin.command: leapp upgrade
+          environment:
+            LEAPP_NO_INSIGHTS_REGISTER: "1"
+          async: 7200
+          poll: 60
+          register: leapp_run
+          changed_when: true
+
+        - name: Reboot into the upgrade initramfs (this phase alone can take ~1h)
+          ansible.builtin.reboot:
+            reboot_timeout: 7200
+            post_reboot_delay: 60
+
+    - name: Re-gather facts
+      ansible.builtin.setup:
+
+    - name: Assert RHEL 10
+      ansible.builtin.assert:
+        that: ansible_distribution_major_version == '10'
+        fail_msg: "Still on {{ ansible_distribution_version }} - leapp did not complete; check /var/log/leapp/leapp-upgrade.log"
+
+    - name: Re-enable docker-ce repo ($releasever now resolves to 10)
+      ansible.builtin.command: dnf config-manager --set-enabled docker-ce-stable
+      changed_when: true
+
+    - name: Update to current RHEL 10.x content (also upgrades docker-ce to el10 builds)
+      ansible.builtin.dnf:
+        name: '*'
+        state: latest
+      register: dnf_update
+
+    - name: Reboot onto the newest RHEL 10 kernel
+      ansible.builtin.reboot:
+        reboot_timeout: 1200
+
+    - name: Docker service up
+      ansible.builtin.systemd:
+        name: docker
+        state: started
+        enabled: true
+
+- name: Bring compose stacks back
+  hosts: devastator
+  become: true
+  gather_facts: false
+  vars:
+    compose_root: /docker/homelab-config/devastator/composed-apps
+    stacks: [docker-socket-proxy, node-exporter, traefik, pihole, plex]
+  tasks:
+    - name: docker compose up -d each stack
+      ansible.builtin.command:
+        cmd: docker compose up -d
+        chdir: "{{ compose_root }}/{{ item }}"
+      loop: "{{ stacks }}"
+      changed_when: true
+
+    - name: All expected containers running
+      ansible.builtin.command: docker ps --format '{{ "{{" }}.Names{{ "}}" }}'
+      register: running
+      changed_when: false
+    - name: Show running containers
+      ansible.builtin.debug:
+        var: running.stdout_lines

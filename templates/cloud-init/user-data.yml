@@ -1,0 +1,70 @@
+#cloud-config
+# Cloud-init user-data template for Proxmox VMs
+# This file serves as a reference for creating cloud-init enabled VM templates
+#
+# To create a cloud-init VM template in Proxmox:
+# 1. Download a cloud image (e.g., Ubuntu Cloud Image)
+# 2. Create a VM with the image as a disk
+# 3. Add cloud-init drive
+# 4. Configure this user-data
+# 5. Convert to template
+
+# Hostname (will be set by Terraform)
+# hostname: vm-hostname
+
+# Set timezone
+timezone: UTC
+
+# Package management
+package_update: true
+package_upgrade: true
+package_reboot_if_required: false
+
+# Packages to install
+packages:
+  - qemu-guest-agent
+  - curl
+  - wget
+  - git
+  - vim
+  - htop
+  - net-tools
+  - ntp
+  - ca-certificates
+  - gnupg
+  - lsb-release
+
+# Enable services
+runcmd:
+  # Ensure QEMU guest agent is running
+  - systemctl enable qemu-guest-agent
+  - systemctl start qemu-guest-agent
+
+  # Set up time synchronization
+  - systemctl enable systemd-timesyncd
+  - systemctl start systemd-timesyncd
+
+# Users (SSH keys will be injected by Terraform)
+# users:
+#   - name: admin
+#     sudo: ALL=(ALL) NOPASSWD:ALL
+#     shell: /bin/bash
+#     ssh_authorized_keys:
+#       - ssh-rsa AAAAB3... (will be set by Terraform)
+
+# SSH configuration
+ssh_pwauth: false
+disable_root: true
+
+# Allow SSH
+ssh:
+  emit_keys_to_console: false
+
+# Cloud-init final message
+final_message: "Cloud-init setup completed in $UPTIME seconds"
+
+# Power state - don't power off after cloud-init
+power_state:
+  mode: reboot
+  timeout: 300
+  condition: true

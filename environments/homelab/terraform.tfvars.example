@@ -1,0 +1,104 @@
+# Proxmox Infrastructure as Code - Configuration Example
+# Copy this file to terraform.tfvars and fill in your actual values
+# IMPORTANT: terraform.tfvars is in .gitignore - never commit sensitive data!
+
+# ==============================================================================
+# Proxmox Connection Settings
+# ==============================================================================
+
+# Proxmox API URL (format: https://your-proxmox-host:8006/api2/json)
+proxmox_api_url = "https://proxmox.example.com:8006/api2/json"
+
+# Proxmox API Token ID (format: user@realm!token_name)
+# Create via: Datacenter → Permissions → API Tokens
+proxmox_api_token_id = "terraform@pam!terraform_token"
+
+# Proxmox API Token Secret (generated when creating the token)
+proxmox_api_token_secret = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+
+# Skip TLS verification (set to true if using self-signed certificates)
+proxmox_tls_insecure = true
+
+# ==============================================================================
+# Proxmox Infrastructure Settings
+# ==============================================================================
+
+# Default Proxmox node name (check in Proxmox UI → Datacenter)
+default_proxmox_node = "pve"
+
+# Default storage pool (check in Proxmox UI → Datacenter → Storage)
+default_storage = "local-lvm"
+
+# ==============================================================================
+# Network Configuration
+# ==============================================================================
+
+# Network gateway (your router's IP address)
+network_gateway = "192.168.1.1"
+
+# DNS nameserver
+network_nameserver = "8.8.8.8"
+
+# Network bridge (typically vmbr0, check in Proxmox UI → Node → Network)
+network_bridge = "vmbr0"
+
+# ==============================================================================
+# SSH Configuration
+# ==============================================================================
+
+# Your SSH public key (from ~/.ssh/id_rsa.pub or similar)
+# This will be added to all VMs and containers for authentication
+ssh_public_key = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC... user@hostname"
+
+# ==============================================================================
+# VM Templates
+# ==============================================================================
+
+# Cloud-init VM template name (must be created in Proxmox first)
+# See README for instructions on creating cloud-init templates
+default_vm_template = "ubuntu-cloud-template"
+
+# LXC OS template (must be downloaded in Proxmox first)
+# Download via: Proxmox UI → Storage → CT Templates → Templates
+default_lxc_template = "local:vztmpl/ubuntu-22.04-standard_22.04-1_amd64.tar.zst"
+
+# ==============================================================================
+# Kubernetes Configuration
+# ==============================================================================
+
+# Kubernetes cluster name
+k8s_cluster_name = "homelab"
+
+# Kubernetes version (for documentation/reference)
+k8s_version = "1.29.0"
+
+# Pod network CIDR (for Kubernetes CNI like Calico or Flannel)
+k8s_pod_network_cidr = "10.244.0.0/16"
+
+# Service network CIDR (for Kubernetes services)
+k8s_service_network_cidr = "10.96.0.0/12"
+
+# ==============================================================================
+# VM Sizing Presets (Optional - defaults are provided)
+# ==============================================================================
+
+# Small VM sizing (1 core, 1GB RAM, 20GB disk)
+# vm_size_small = {
+#   cores  = 1
+#   memory = 1024
+#   disk   = "20G"
+# }
+
+# Medium VM sizing (2 cores, 2GB RAM, 30GB disk)
+# vm_size_medium = {
+#   cores  = 2
+#   memory = 2048
+#   disk   = "30G"
+# }
+
+# Large VM sizing (4 cores, 4GB RAM, 50GB disk)
+# vm_size_large = {
+#   cores  = 4
+#   memory = 4096
+#   disk   = "50G"
+# }

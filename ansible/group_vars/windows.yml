@@ -1,0 +1,255 @@
+---
+# Windows 11 Client Management Configuration
+
+# ==============================================================================
+# Connection Settings
+# ==============================================================================
+
+ansible_connection: winrm
+ansible_winrm_transport: ntlm
+ansible_winrm_server_cert_validation: ignore
+ansible_port: 5986
+ansible_winrm_scheme: https
+
+# Authentication (use Ansible Vault for production)
+# ansible_user: Administrator
+# ansible_password: "{{ vault_windows_password }}"
+
+# ==============================================================================
+# Windows Update Management
+# ==============================================================================
+
+windows_updates:
+  enabled: true
+  categories:
+    - CriticalUpdates
+    - SecurityUpdates
+    - UpdateRollups
+    - DefinitionUpdates
+  reboot: false
+  reboot_timeout: 3600
+
+# ==============================================================================
+# Software Management (Chocolatey)
+# ==============================================================================
+
+chocolatey:
+  enabled: true
+  packages:
+    - googlechrome
+    - firefox
+    - 7zip
+    - vlc
+    - notepadplusplus
+    - git
+    - vscode
+    - putty
+    - winscp
+    - powershell-core
+
+# ==============================================================================
+# Security Policies
+# ==============================================================================
+
+windows_security:
+  # Firewall
+  firewall_enabled: true
+  firewall_profiles:
+    - Domain
+    - Public
+    - Private
+
+  # Windows Defender
+  defender_enabled: true
+  defender_realtime_protection: true
+  defender_cloud_protection: true
+  defender_sample_submission: true
+
+  # Account Policies
+  password_policy:
+    minimum_length: 14
+    complexity: true
+    max_age: 90
+    min_age: 1
+    history: 24
+
+  # Audit Policies
+  audit_policy:
+    account_logon: "Success, Failure"
+    account_management: "Success, Failure"
+    logon_events: "Success, Failure"
+    object_access: "Failure"
+    policy_change: "Success, Failure"
+    privilege_use: "Failure"
+    system_events: "Success, Failure"
+
+# ==============================================================================
+# User Management
+# ==============================================================================
+
+windows_users:
+  # Example users (customize as needed)
+  # - name: "user1"
+  #   password: "{{ vault_user1_password }}"
+  #   groups:
+  #     - "Users"
+  #   description: "Standard User"
+  #   password_never_expires: false
+
+# ==============================================================================
+# Registry Settings
+# ==============================================================================
+
+windows_registry:
+  # Disable unnecessary services
+  - path: HKLM:\SYSTEM\CurrentControlSet\Services\RemoteRegistry
+    name: Start
+    value: 4
+    type: dword
+
+  # Disable SMBv1
+  - path: HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters
+    name: SMB1
+    value: 0
+    type: dword
+
+  # Enable NTP Client
+  - path: HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Parameters
+    name: Type
+    value: "NTP"
+    type: string
+
+  # Disable AutoPlay
+  - path: HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer
+    name: NoDriveTypeAutoRun
+    value: 255
+    type: dword
+
+# ==============================================================================
+# Services Management
+# ==============================================================================
+
+windows_services:
+  # Services to disable
+  disabled_services:
+    - RemoteRegistry
+    - Browser
+    - TapiSrv
+    - Fax
+
+  # Services to ensure are running
+  enabled_services:
+    - WinRM
+    - W32Time
+    - WinDefend
+    - wuauserv  # Windows Update
+
+# ==============================================================================
+# Scheduled Tasks
+# ==============================================================================
+
+windows_scheduled_tasks:
+  # Example: Daily disk cleanup
+  - name: "DiskCleanup"
+    description: "Daily disk cleanup task"
+    command: "cleanmgr.exe"
+    arguments: "/sagerun:1"
+    trigger:
+      type: daily
+      time: "02:00"
+
+# ==============================================================================
+# Event Log Configuration
+# ==============================================================================
+
+windows_event_logs:
+  - name: Application
+    size: 102400
+    retention: 7
+
+  - name: Security
+    size: 204800
+    retention: 30
+
+  - name: System
+    size: 102400
+    retention: 14
+
+# ==============================================================================
+# Network Configuration
+# ==============================================================================
+
+windows_network:
+  # DNS settings
+  dns_servers:
+    - "8.8.8.8"
+    - "8.8.4.4"
+
+  # Network profiles
+  set_network_category: Private  # Options: Public, Private, Domain
+
+# ==============================================================================
+# Remote Desktop Configuration
+# ==============================================================================
+
+windows_rdp:
+  enabled: true
+  network_level_authentication: true
+  allowed_users:
+    - "Administrators"
+    # - "RemoteDesktopUsers"
+
+# ==============================================================================
+# PowerShell Configuration
+# ==============================================================================
+
+windows_powershell:
+  # Execution policy
+  execution_policy: RemoteSigned
+
+  # Script block logging
+  script_block_logging: true
+
+  # Module logging
+  module_logging:
+    enabled: true
+    modules:
+      - "*"
+
+  # Transcription
+  transcription:
+    enabled: true
+    output_directory: "C:\\PSTranscripts"
+
+# ==============================================================================
+# Windows Features
+# ==============================================================================
+
+windows_features:
+  # Features to install
+  install:
+    - NET-Framework-Core
+    - Telnet-Client  # For troubleshooting only
+
+  # Features to uninstall
+  uninstall:
+    - WindowsMediaPlayer
+    - WorkFolders-Client
+
+# ==============================================================================
+# Monitoring and Logging
+# ==============================================================================
+
+windows_monitoring:
+  # Performance counters
+  performance_counters:
+    - "\\Processor(_Total)\\% Processor Time"
+    - "\\Memory\\Available MBytes"
+    - "\\PhysicalDisk(_Total)\\% Disk Time"
+    - "\\Network Interface(*)\\Bytes Total/sec"
+
+  # Log forwarding (if using central logging)
+  # log_forwarding:
+  #   enabled: false
+  #   server: "syslog.example.com"
+  #   port: 514

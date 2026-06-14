@@ -1,0 +1,59 @@
+# Cloud-init network configuration (v2)
+#
+# NOTE: When using Proxmox with Terraform, network configuration is typically
+# handled by Proxmox's ipconfig parameter. This file is provided as a reference
+# for advanced network configurations.
+#
+# For basic setups, rely on Terraform's ipconfig0 parameter instead.
+
+version: 2
+ethernets:
+  eth0:
+    # DHCP configuration (simple)
+    dhcp4: false
+    dhcp6: false
+
+    # Static IP configuration (example)
+    # addresses:
+    #   - 192.168.1.100/24
+    # gateway4: 192.168.1.1
+    # nameservers:
+    #   addresses:
+    #     - 8.8.8.8
+    #     - 8.8.4.4
+    #   search:
+    #     - local
+
+# Advanced examples:
+
+# Multiple network interfaces
+# ethernets:
+#   eth0:
+#     addresses:
+#       - 192.168.1.100/24
+#     gateway4: 192.168.1.1
+#     nameservers:
+#       addresses: [8.8.8.8, 8.8.4.4]
+#   eth1:
+#     addresses:
+#       - 10.0.0.10/24
+
+# VLAN configuration
+# vlans:
+#   vlan10:
+#     id: 10
+#     link: eth0
+#     addresses:
+#       - 192.168.10.100/24
+
+# Bonding configuration
+# bonds:
+#   bond0:
+#     interfaces:
+#       - eth0
+#       - eth1
+#     addresses:
+#       - 192.168.1.100/24
+#     parameters:
+#       mode: active-backup
+#       primary: eth0

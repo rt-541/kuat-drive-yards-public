@@ -1,0 +1,106 @@
+#cloud-config
+# Cloud-init user-data template for Kubernetes nodes
+# This template includes all necessary configurations for K8s nodes
+
+# Hostname (will be set by Terraform)
+# hostname: k8s-node
+
+# Set timezone
+timezone: UTC
+
+# Package management
+package_update: true
+package_upgrade: true
+
+# Packages to install
+packages:
+  - qemu-guest-agent
+  - curl
+  - wget
+  - git
+  - vim
+  - htop
+  - net-tools
+  - ntp
+  - ca-certificates
+  - gnupg
+  - lsb-release
+  - apt-transport-https
+  - socat
+  - conntrack
+  - ipset
+
+# Kernel modules for Kubernetes
+write_files:
+  - path: /etc/modules-load.d/k8s.conf
+    content: |
+      overlay
+      br_netfilter
+
+  - path: /etc/sysctl.d/k8s.conf
+    content: |
+      net.bridge.bridge-nf-call-iptables  = 1
+      net.bridge.bridge-nf-call-ip6tables = 1
+      net.ipv4.ip_forward                 = 1
+
+  - path: /etc/crictl.yaml
+    content: |
+      runtime-endpoint: unix:///run/containerd/containerd.sock
+      image-endpoint: unix:///run/containerd/containerd.sock
+      timeout: 10
+
+# Commands to run
+runcmd:
+  # Enable QEMU guest agent
+  - systemctl enable qemu-guest-agent
+  - systemctl start qemu-guest-agent
+
+  # Load kernel modules
+  - modprobe overlay
+  - modprobe br_netfilter
+
+  # Apply sysctl params
+  - sysctl --system
+
+  # Disable swap (required for Kubernetes)
+  - swapoff -a
+  - sed -i '/ swap / s/^\(.*\)$/#\1/g' /etc/fstab
+
+  # Install containerd
+  - mkdir -p /etc/apt/keyrings
+  - curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+  - echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" | tee /etc/apt/sources.list.d/docker.list > /dev/null
+  - apt-get update
+  - apt-get install -y containerd.io
+
+  # Configure containerd
+  - mkdir -p /etc/containerd
+  - containerd config default | tee /etc/containerd/config.toml
+  - sed -i 's/SystemdCgroup = false/SystemdCgroup = true/' /etc/containerd/config.toml
+  - systemctl restart containerd
+  - systemctl enable containerd
+
+  # Install Kubernetes components (kubeadm, kubelet, kubectl)
+  - curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.29/deb/Release.key | gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+  - echo 'deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.29/deb/ /' | tee /etc/apt/sources.list.d/kubernetes.list
+  - apt-get update
+  - apt-get install -y kubelet kubeadm kubectl
+  - apt-mark hold kubelet kubeadm kubectl
+  - systemctl enable kubelet
+
+  # Set up time synchronization
+  - systemctl enable systemd-timesyncd
+  - systemctl start systemd-timesyncd
+
+# SSH configuration
+ssh_pwauth: false
+disable_root: true
+
+# Cloud-init final message
+final_message: "Kubernetes node setup completed in $UPTIME seconds. Ready for kubeadm init/join."
+
+# Power state
+power_state:
+  mode: reboot
+  timeout: 300
+  condition: true

@@ -1,0 +1,265 @@
+---
+# Red Hat Enterprise Linux CIS Hardening Configuration (Level 1)
+# Optimized for RHEL 8/9
+
+# ==============================================================================
+# General CIS Settings
+# ==============================================================================
+
+# CIS Level (1 = Level 1, 2 = Level 2)
+cis_level: 1
+
+# Rule Levels for RHEL
+rhel9cis_level_1: true
+rhel9cis_level_2: false
+rhel8cis_level_1: true
+rhel8cis_level_2: false
+
+# ==============================================================================
+# Section 1: Initial Setup
+# ==============================================================================
+
+# Filesystem Configuration
+rhel9cis_rule_1_1_1_1: true  # Ensure mounting of cramfs filesystems is disabled
+rhel9cis_rule_1_1_1_2: true  # Ensure mounting of squashfs filesystems is disabled
+rhel9cis_rule_1_1_1_3: true  # Ensure mounting of udf filesystems is disabled
+
+# Software Updates (use dnf for RHEL 8+)
+rhel9cis_use_dnf: true
+rhel9cis_auto_update: false  # Manual updates via Ansible
+
+# ==============================================================================
+# Section 2: Services
+# ==============================================================================
+
+# Disable unnecessary services
+rhel9cis_disable_unused_services: true
+
+# Time synchronization (chronyd is default on RHEL)
+rhel9cis_time_sync: chrony
+rhel9cis_chrony_servers:
+  - 0.rhel.pool.ntp.org
+  - 1.rhel.pool.ntp.org
+  - 2.rhel.pool.ntp.org
+
+# ==============================================================================
+# Section 3: Network Configuration
+# ==============================================================================
+
+# Network Parameters
+rhel9cis_rule_3_1_1: true    # Disable IP forwarding (except for K8s nodes)
+rhel9cis_rule_3_1_2: true    # Disable packet redirect sending
+
+# Firewall Configuration (firewalld is default on RHEL)
+rhel9cis_firewall: firewalld
+rhel9cis_setup_firewall: true
+rhel9cis_firewall_default_zone: public
+
+# Allowed SSH port
+rhel9cis_ssh_port: 22
+
+# Firewall services to allow
+rhel9cis_firewall_allowed_services:
+  - ssh
+  - dhcpv6-client
+
+# ==============================================================================
+# Section 4: Logging and Auditing
+# ==============================================================================
+
+# Auditd Configuration
+rhel9cis_auditd_enable: true
+rhel9cis_auditd_max_log_file: 8
+rhel9cis_auditd_max_log_file_action: keep_logs
+rhel9cis_auditd_space_left_action: email
+rhel9cis_auditd_admin_space_left_action: halt
+rhel9cis_auditd_action_mail_acct: root
+
+# Rsyslog configuration
+rhel9cis_rsyslog_remote_server: false
+# rhel9cis_rsyslog_remote_host: "logserver.example.com"
+
+# ==============================================================================
+# Section 5: Access, Authentication and Authorization
+# ==============================================================================
+
+# SSH Configuration
+rhel9cis_sshd_config:
+  Protocol: 2
+  LogLevel: INFO
+  X11Forwarding: "no"
+  MaxAuthTries: 4
+  IgnoreRhosts: "yes"
+  HostbasedAuthentication: "no"
+  PermitRootLogin: "no"
+  PermitEmptyPasswords: "no"
+  PermitUserEnvironment: "no"
+  ClientAliveInterval: 300
+  ClientAliveCountMax: 3
+  LoginGraceTime: 60
+  AllowUsers: "*"  # Customize as needed
+
+# Strong ciphers only
+rhel9cis_sshd_ciphers:
+  - aes256-gcm@openssh.com
+  - aes128-gcm@openssh.com
+  - aes256-ctr
+  - aes192-ctr
+  - aes128-ctr
+
+# Strong MACs only
+rhel9cis_sshd_macs:
+  - hmac-sha2-512-etm@openssh.com
+  - hmac-sha2-256-etm@openssh.com
+  - hmac-sha2-512
+  - hmac-sha2-256
+
+# Strong Key Exchange algorithms
+rhel9cis_sshd_kex:
+  - ecdh-sha2-nistp521
+  - ecdh-sha2-nistp384
+  - ecdh-sha2-nistp256
+  - diffie-hellman-group-exchange-sha256
+
+# Password Configuration
+rhel9cis_pwquality:
+  minlen: 14
+  dcredit: -1
+  ucredit: -1
+  ocredit: -1
+  lcredit: -1
+  minclass: 4
+
+# Account Lockout (faillock)
+rhel9cis_faillock:
+  deny: 5
+  unlock_time: 900
+  fail_interval: 900
+
+# Password aging
+rhel9cis_pass_max_days: 90
+rhel9cis_pass_min_days: 1
+rhel9cis_pass_warn_age: 7
+
+# ==============================================================================
+# Section 6: System Maintenance
+# ==============================================================================
+
+# File Permissions
+rhel9cis_rule_6_1_1: true    # Audit system file permissions
+rhel9cis_rule_6_1_10: true   # Ensure no world writable files exist
+rhel9cis_rule_6_1_11: true   # Ensure no unowned files or directories exist
+rhel9cis_rule_6_1_12: true   # Ensure no ungrouped files or directories exist
+
+# User and Group Settings
+rhel9cis_rule_6_2_1: true    # Ensure password fields are not empty
+rhel9cis_rule_6_2_2: true    # Ensure root is the only UID 0 account
+
+# ==============================================================================
+# SELinux Configuration (RHEL-specific)
+# ==============================================================================
+
+# SELinux mode (enforcing is recommended for production)
+rhel9cis_selinux_state: enforcing  # Options: enforcing, permissive, disabled
+rhel9cis_selinux_policy: targeted   # Options: targeted, mls
+
+# SELinux booleans
+rhel9cis_selinux_booleans:
+  httpd_can_network_connect: false
+  ssh_sysadm_login: true
+
+# ==============================================================================
+# Subscription Manager (RHEL-specific)
+# ==============================================================================
+
+# Red Hat Subscription
+# rhel9cis_rhsm_username: "your-username"
+# rhel9cis_rhsm_password: "{{ vault_rhsm_password }}"
+# rhel9cis_rhsm_pool_id: "your-pool-id"
+
+# Or use activation key
+# rhel9cis_rhsm_activationkey: "your-activation-key"
+# rhel9cis_rhsm_org_id: "your-org-id"
+
+# ==============================================================================
+# Package Management (dnf/yum)
+# ==============================================================================
+
+# dnf/yum configuration
+rhel9cis_dnf_gpgcheck: true
+rhel9cis_dnf_clean_requirements_on_remove: true
+
+# Automatic updates (disabled by default, use scheduled Ansible)
+rhel9cis_dnf_automatic: false
+
+# ==============================================================================
+# Exclusions and Customizations
+# ==============================================================================
+
+# Skip rules that might break cloud-init or Terraform provisioning
+rhel9cis_skip_for_automation:
+  - "1.4.2"  # Don't require interactive boot (GRUB password)
+
+# Services to keep enabled (won't be disabled by hardening)
+rhel9cis_required_services:
+  - sshd
+  - chronyd
+  - qemu-guest-agent
+  - firewalld
+  - auditd
+
+# Packages to keep installed
+rhel9cis_required_packages:
+  - openssh-server
+  - qemu-guest-agent
+  - cloud-init
+  - python3
+  - chrony
+  - firewalld
+  - audit
+  - aide
+
+# ==============================================================================
+# RHEL-Specific Kernel Parameters
+# ==============================================================================
+
+rhel9cis_sysctl_parameters:
+  # Network security
+  net.ipv4.conf.all.send_redirects: 0
+  net.ipv4.conf.default.send_redirects: 0
+  net.ipv4.conf.all.accept_source_route: 0
+  net.ipv4.conf.default.accept_source_route: 0
+  net.ipv4.conf.all.accept_redirects: 0
+  net.ipv4.conf.default.accept_redirects: 0
+  net.ipv4.conf.all.secure_redirects: 0
+  net.ipv4.conf.default.secure_redirects: 0
+  net.ipv4.conf.all.log_martians: 1
+  net.ipv4.conf.default.log_martians: 1
+  net.ipv4.icmp_echo_ignore_broadcasts: 1
+  net.ipv4.icmp_ignore_bogus_error_responses: 1
+  net.ipv4.conf.all.rp_filter: 1
+  net.ipv4.conf.default.rp_filter: 1
+  net.ipv4.tcp_syncookies: 1
+  # IPv6 settings (disable if not used)
+  net.ipv6.conf.all.accept_ra: 0
+  net.ipv6.conf.default.accept_ra: 0
+  net.ipv6.conf.all.accept_redirects: 0
+  net.ipv6.conf.default.accept_redirects: 0
+  # Kernel security
+  kernel.randomize_va_space: 2
+  fs.suid_dumpable: 0
+
+# ==============================================================================
+# AIDE Configuration (File Integrity Monitoring)
+# ==============================================================================
+
+rhel9cis_aide_enable: true
+rhel9cis_aide_cron:
+  cron_user: root
+  cron_file: /etc/cron.d/aide
+  aide_job: '/usr/sbin/aide --check'
+  aide_minute: 0
+  aide_hour: 5
+  aide_day: '*'
+  aide_month: '*'
+  aide_weekday: '*'

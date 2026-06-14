@@ -1,0 +1,87 @@
+---
+# ==============================================================================
+# Deploy PDE Claude config -> %USERPROFILE%\.claude (Windows)
+# ==============================================================================
+# WIRED BUT UNTESTED. Validate on a Windows client before relying on it.
+
+- name: Pull PDE repo (Windows)
+  ansible.windows.win_command: >-
+    git clone {{ claude_config_pde_repo_ssh }} "{{ claude_config_pde_dest_windows }}"
+  args:
+    creates: "{{ claude_config_pde_dest_windows }}\\.git"
+  when: claude_config_update_repo | bool
+
+- name: Update PDE repo (Windows)
+  ansible.windows.win_command: git pull --ff-only origin {{ claude_config_pde_version }}
+  args:
+    chdir: "{{ claude_config_pde_dest_windows }}"
+  register: _pde_pull_win
+  changed_when: "'Already up to date' not in _pde_pull_win.stdout"
+  when: claude_config_update_repo | bool
+
+- name: Set PDE claude/ source dir (Windows)
+  ansible.builtin.set_fact:
+    _claude_src_win: "{{ claude_config_pde_dest_windows }}\\claude"
+
+- name: Ensure .claude dirs exist (Windows)
+  ansible.windows.win_file:
+    path: "{{ item }}"
+    state: directory
+  loop:
+    - "{{ claude_config_home_windows }}"
+    - "{{ claude_config_home_windows }}\\commands"
+    - "{{ claude_config_home_windows }}\\skills"
+
+# --- commands: additive copy ------------------------------------------------
+- name: Copy PDE commands -> .claude\commands (additive, Windows)
+  ansible.windows.win_copy:
+    src: "{{ _claude_src_win }}\\commands\\"
+    dest: "{{ claude_config_home_windows }}\\commands\\"
+    remote_src: true
+
+# --- skills: MIRROR scoped ONLY to the skills dir ----------------------------
+- name: Mirror PDE skills -> .claude\skills (robocopy /MIR, Windows)
+  community.windows.win_robocopy:
+    src: "{{ _claude_src_win }}\\skills"
+    dest: "{{ claude_config_home_windows }}\\skills"
+    flags: /MIR /NJH /NJS /NDL /NP
+
+# --- settings.json: back up existing, then copy ------------------------------
+- name: Stat existing settings.json (Windows)
+  ansible.windows.win_stat:
+    path: "{{ claude_config_home_windows }}\\settings.json"
+  register: _win_settings
+
+- name: Back up existing settings.json (Windows)
+  ansible.windows.win_copy:
+    src: "{{ claude_config_home_windows }}\\settings.json"
+    dest: "{{ claude_config_home_windows }}\\settings.json.bak"
+    remote_src: true
+  when: _win_settings.stat.exists
+
+- name: Deploy PDE settings.json (Windows)
+  ansible.windows.win_copy:
+    src: "{{ _claude_src_win }}\\settings.json"
+    dest: "{{ claude_config_home_windows }}\\settings.json"
+    remote_src: true
+  # NOTE: machine-local overrides belong in .claude\settings.local.json,
+  # which Claude Code merges and this role MUST NOT touch.
+
+# --- CLAUDE.md.global -> .claude\CLAUDE.md -----------------------------------
+- name: Stat existing CLAUDE.md (Windows)
+  ansible.windows.win_stat:
+    path: "{{ claude_config_home_windows }}\\CLAUDE.md"
+  register: _win_claudemd
+
+- name: Back up existing CLAUDE.md (Windows)
+  ansible.windows.win_copy:
+    src: "{{ claude_config_home_windows }}\\CLAUDE.md"
+    dest: "{{ claude_config_home_windows }}\\CLAUDE.md.bak"
+    remote_src: true
+  when: _win_claudemd.stat.exists
+
+- name: Deploy PDE CLAUDE.md.global -> .claude\CLAUDE.md (Windows)
+  ansible.windows.win_copy:
+    src: "{{ _claude_src_win }}\\CLAUDE.md.global"
+    dest: "{{ claude_config_home_windows }}\\CLAUDE.md"
+    remote_src: true

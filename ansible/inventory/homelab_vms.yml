@@ -1,0 +1,28 @@
+---
+# Homelab VM Inventory
+# VMs provisioned by Terraform on Proxmox nodes
+#
+# Prerequisites:
+# 1. RHEL 9 cloud-init template created (run create_proxmox_template.yml first)
+# 2. Terraform applied to create the VM
+# 3. cloud-init completes and VM is reachable on port 22
+#
+# Usage:
+#   ansible mgmt -m ping -i inventory/homelab_vms.yml
+#   ansible-playbook playbooks/mgmt_node_setup.yml -i inventory/homelab_vms.yml
+
+all:
+  children:
+    homelab_vms:
+      hosts:
+        mgmt:
+          ansible_host: 192.168.1.10
+
+      vars:
+        ansible_connection: ssh
+        ansible_user: cloud-user  # RHEL 9 KVM guest image default user
+        ansible_become: true
+        ansible_become_method: sudo
+
+        # Override at CLI if cloud-user doesn't exist:
+        #   -e "ansible_user=lo204"

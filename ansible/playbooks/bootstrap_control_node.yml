@@ -1,0 +1,99 @@
+---
+# ==============================================================================
+# Bootstrap the homelab control-plane LXCs (Debian 12)
+# ==============================================================================
+# Run from nemesis. Installs tooling, injects the lo204 FLEET key (lets this
+# node SSH as lo204 across the estate), and generates a GitHub DEPLOY key
+# (lets this node sync the private repo). Keys only — never a PAT.
+#
+# Usage:
+#   ansible-playbook playbooks/bootstrap_control_node.yml -i inventory/control_nodes.yml
+# ==============================================================================
+
+- name: Bootstrap homelab control-plane node
+  hosts: control_nodes
+  become: false          # we connect as root already
+  gather_facts: true
+
+  vars:
+    fleet_key_src: "{{ lookup('env', 'HOME') }}/.ssh/id_rsa"
+
+  tasks:
+    - name: Install base tooling
+      ansible.builtin.apt:
+        name:
+          - git
+          - openssh-client
+          - python3
+          - python3-pip
+          - ansible
+          - curl
+          - gnupg
+          - unzip
+          - rsync
+          - cron
+        update_cache: true
+        state: present
+
+    - name: Install OpenTofu (official deb method)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        curl -fsSL https://get.opentofu.org/install-opentofu.sh -o /tmp/install-opentofu.sh
+        chmod +x /tmp/install-opentofu.sh
+        /tmp/install-opentofu.sh --install-method deb
+        rm -f /tmp/install-opentofu.sh
+      args:
+        creates: /usr/bin/tofu
+        executable: /bin/bash
+
+    # --- lo204 fleet key: reach the estate as lo204 ---
+    - name: Ensure /root/.ssh exists
+      ansible.builtin.file:
+        path: /root/.ssh
+        state: directory
+        mode: '0700'
+
+    - name: Install lo204 fleet private key
+      ansible.builtin.copy:
+        src: "{{ fleet_key_src }}"          # file copy preserves exact format/newline
+        dest: /root/.ssh/id_rsa
+        mode: '0600'
+
+    - name: Install lo204 fleet public key
+      ansible.builtin.copy:
+        src: "{{ fleet_key_src }}.pub"
+        dest: /root/.ssh/id_rsa.pub
+        mode: '0644'
+
+    # --- GitHub deploy key: sync the private repo (keys only) ---
+    - name: Generate GitHub deploy key
+      ansible.builtin.command:
+        cmd: ssh-keygen -t ed25519 -f /root/.ssh/github_deploy -N "" -C "{{ inventory_hostname }}-deploy"
+        creates: /root/.ssh/github_deploy
+
+    - name: SSH client config (fleet + github identities, IdentitiesOnly)
+      ansible.builtin.copy:
+        dest: /root/.ssh/config
+        mode: '0600'
+        content: |
+          Host 192.168.1.* sienar* incomm* nemesis devastator
+              User lo204
+              IdentityFile /root/.ssh/id_rsa
+              IdentitiesOnly yes
+              StrictHostKeyChecking accept-new
+          Host github.com
+              User git
+              IdentityFile /root/.ssh/github_deploy
+              IdentitiesOnly yes
+              StrictHostKeyChecking accept-new
+
+    - name: Read deploy public key
+      ansible.builtin.slurp:
+        src: /root/.ssh/github_deploy.pub
+      register: deploy_pub
+
+    - name: Show the deploy key to register on GitHub
+      ansible.builtin.debug:
+        msg: >-
+          [{{ inventory_hostname }}] deploy key:
+          {{ deploy_pub.content | b64decode | trim }}

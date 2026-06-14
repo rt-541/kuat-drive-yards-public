@@ -1,0 +1,44 @@
+---
+# ==============================================================================
+# dev_workstation role defaults
+# ==============================================================================
+
+# Desktop user (for flatpak user installs and npm global installs)
+dev_workstation_user: "{{ ansible_user }}"
+
+# Node.js major version
+dev_workstation_node_major: "22"
+
+# Headless/server mode — skips Flatpak and all GUI apps
+dev_workstation_headless: false
+
+# Feature toggles
+dev_workstation_install_gh: true
+dev_workstation_install_vscode: true
+dev_workstation_install_wireguard: true
+dev_workstation_install_inkscape: true
+dev_workstation_install_steam: true
+dev_workstation_install_obsidian: true
+dev_workstation_install_bitwarden: true
+dev_workstation_install_spotify: true
+dev_workstation_install_discord: true
+dev_workstation_install_prusaslicer: true
+dev_workstation_install_github_desktop: true
+dev_workstation_install_claude_code: true
+
+# Flatpak app IDs (distro-agnostic)
+dev_workstation_flatpak_apps:
+  - id: md.obsidian.Obsidian
+    enabled: "{{ dev_workstation_install_obsidian }}"
+  - id: com.bitwarden.desktop
+    enabled: "{{ dev_workstation_install_bitwarden }}"
+  - id: com.spotify.Client
+    enabled: "{{ dev_workstation_install_spotify }}"
+  - id: com.discordapp.Discord
+    enabled: "{{ dev_workstation_install_discord }}"
+  - id: com.valvesoftware.Steam
+    enabled: "{{ dev_workstation_install_steam }}"
+  - id: com.prusa3d.PrusaSlicer
+    enabled: "{{ dev_workstation_install_prusaslicer }}"
+  - id: io.github.shiftey.Desktop
+    enabled: "{{ dev_workstation_install_github_desktop }}"

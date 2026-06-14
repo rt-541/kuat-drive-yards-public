@@ -1,0 +1,13 @@
+---
+- name: Assert supported OS for claude_config
+  ansible.builtin.assert:
+    that: ansible_os_family in ["RedHat", "Debian", "Windows"]
+    fail_msg: "claude_config supports RedHat, Debian, and Windows. Found: {{ ansible_os_family }}"
+
+- name: Deploy PDE Claude config (Linux)
+  ansible.builtin.include_tasks: deploy_Linux.yml
+  when: ansible_os_family in ["RedHat", "Debian"]
+
+- name: Deploy PDE Claude config (Windows)
+  ansible.builtin.include_tasks: deploy_Windows.yml
+  when: ansible_os_family == "Windows"

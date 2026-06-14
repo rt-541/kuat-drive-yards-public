@@ -1,0 +1,21 @@
+---
+# Chocolatey package names for Windows
+dev_workstation_packages:
+  - git
+  - python3
+  - nodejs
+  - curl
+  - wget
+
+dev_workstation_packages_optional:
+  - { name: gh,               enabled: "{{ dev_workstation_install_gh }}" }
+  - { name: vscode,           enabled: "{{ dev_workstation_install_vscode }}" }
+  - { name: wireguard,        enabled: "{{ dev_workstation_install_wireguard }}" }
+  - { name: inkscape,         enabled: "{{ dev_workstation_install_inkscape }}" }
+  - { name: obsidian,         enabled: "{{ dev_workstation_install_obsidian }}" }
+  - { name: bitwarden,        enabled: "{{ dev_workstation_install_bitwarden }}" }
+  - { name: spotify,          enabled: "{{ dev_workstation_install_spotify }}" }
+  - { name: discord,          enabled: "{{ dev_workstation_install_discord }}" }
+  - { name: steam,            enabled: "{{ dev_workstation_install_steam }}" }
+  - { name: prusaslicer,      enabled: "{{ dev_workstation_install_prusaslicer }}" }
+  - { name: github-desktop,   enabled: "{{ dev_workstation_install_github_desktop }}" }

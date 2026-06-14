@@ -1,0 +1,19 @@
+---
+# ==============================================================================
+# Flatpak setup and app installation (distro-agnostic)
+# ==============================================================================
+
+- name: Add Flathub remote (system-wide)
+  community.general.flatpak_remote:
+    name: flathub
+    flatpakrepo_url: https://dl.flathub.org/repo/flathub.flatpakrepo
+    state: present
+    method: system
+
+- name: Install Flatpak apps
+  community.general.flatpak:
+    name: "{{ item.id }}"
+    state: present
+    method: system
+  loop: "{{ dev_workstation_flatpak_apps }}"
+  when: item.enabled | bool

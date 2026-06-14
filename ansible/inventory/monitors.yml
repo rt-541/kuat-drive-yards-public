@@ -1,0 +1,20 @@
+---
+all:
+  children:
+    monitors:
+      hosts:
+        kuma-sienar:
+          ansible_host: 192.168.1.13
+          monitor_role: primary
+          keepalived_priority: 150
+          keepalived_state: MASTER
+        kuma-incomm:
+          ansible_host: 192.168.1.15
+          monitor_role: secondary
+          keepalived_priority: 100
+          keepalived_state: BACKUP
+      vars:
+        ansible_user: root
+        ansible_become: false
+        ansible_ssh_private_key_file: ~/.ssh/id_rsa
+        ansible_ssh_common_args: '-o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new'

@@ -1,0 +1,187 @@
+---
+# Linux CIS Level 1 Hardening Playbook
+# Applies CIS benchmark hardening to Ubuntu/RHEL/Debian systems
+# Usage: ansible-playbook -i inventory/ playbooks/linux_cis_hardening.yml
+
+- name: Apply CIS Level 1 Hardening to Linux Systems
+  hosts: "{{ target_host | default('all') }}"
+  become: true
+  gather_facts: true
+
+  vars:
+    ansible_python_interpreter: "{{ ansible_python_interpreter | default('/usr/bin/python3') }}"
+    cis_level: "{{ cis_level | default(1) }}"
+
+  pre_tasks:
+    - name: Display hardening information
+      ansible.builtin.debug:
+        msg:
+          - "==================================="
+          - "CIS Level {{ cis_level }} Hardening"
+          - "Target: {{ inventory_hostname }}"
+          - "OS: {{ ansible_distribution }} {{ ansible_distribution_version }}"
+          - "==================================="
+
+    - name: Ensure system is up to date
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_os_family == "Debian"
+
+    - name: Ensure system is up to date (RHEL)
+      ansible.builtin.yum:
+        update_cache: true
+      when: ansible_os_family == "RedHat"
+
+    - name: Install required packages (Debian/Ubuntu)
+      ansible.builtin.apt:
+        name:
+          - python3
+          - python3-apt
+          - acl
+          - auditd
+          - aide
+        state: present
+      when: ansible_os_family == "Debian"
+
+    - name: Install required packages (RHEL/CentOS)
+      ansible.builtin.yum:
+        name:
+          - python3
+          - acl
+          - audit
+          - aide
+        state: present
+      when: ansible_os_family == "RedHat"
+
+  tasks:
+    # ==========================================================================
+    # Ubuntu 22.04 CIS Hardening
+    # ==========================================================================
+    - name: Apply Ubuntu 22.04 CIS Hardening
+      ansible.builtin.include_role:
+        name: ansible-lockdown.ubuntu22-cis
+      when:
+        - ansible_distribution == "Ubuntu"
+        - ansible_distribution_version is version('22.04', '==')
+
+    # ==========================================================================
+    # Ubuntu 20.04 CIS Hardening
+    # ==========================================================================
+    - name: Apply Ubuntu 20.04 CIS Hardening
+      ansible.builtin.include_role:
+        name: ansible-lockdown.ubuntu20-cis
+      when:
+        - ansible_distribution == "Ubuntu"
+        - ansible_distribution_version is version('20.04', '==')
+
+    # ==========================================================================
+    # RHEL 9 CIS Hardening
+    # ==========================================================================
+    - name: Apply RHEL 9 CIS Hardening
+      ansible.builtin.include_role:
+        name: ansible-lockdown.rhel9-cis
+      when:
+        - ansible_os_family == "RedHat"
+        - ansible_distribution_major_version | int == 9
+
+    # ==========================================================================
+    # RHEL 8 CIS Hardening
+    # ==========================================================================
+    - name: Apply RHEL 8 CIS Hardening
+      ansible.builtin.include_role:
+        name: ansible-lockdown.rhel8-cis
+      when:
+        - ansible_os_family == "RedHat"
+        - ansible_distribution_major_version | int == 8
+
+    # ==========================================================================
+    # Post-Hardening Tasks
+    # ==========================================================================
+    - name: Ensure required services are running
+      ansible.builtin.service:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+      loop:
+        - sshd
+        - qemu-guest-agent
+      ignore_errors: true
+
+    - name: Ensure auditd is running and enabled
+      ansible.builtin.service:
+        name: auditd
+        state: started
+        enabled: true
+
+    - name: Configure UFW firewall (Ubuntu/Debian)
+      block:
+        - name: Enable UFW
+          community.general.ufw:
+            state: enabled
+            policy: deny
+
+        - name: Allow SSH
+          community.general.ufw:
+            rule: allow
+            port: "22"
+            proto: tcp
+            comment: "Allow SSH"
+
+        - name: Allow QEMU guest agent
+          community.general.ufw:
+            rule: allow
+            from_ip: any
+            to_port: "0"
+            comment: "QEMU guest agent"
+      when: ansible_os_family == "Debian"
+      ignore_errors: true
+
+  post_tasks:
+    - name: Generate hardening report
+      ansible.builtin.debug:
+        msg:
+          - "========================================"
+          - "CIS Hardening Completed Successfully!"
+          - "System: {{ inventory_hostname }}"
+          - "Date: {{ ansible_date_time.iso8601 }}"
+          - "CIS Level Applied: {{ cis_level }}"
+          - "========================================"
+          - ""
+          - "Next Steps:"
+          - "1. Review audit logs: journalctl -u auditd"
+          - "2. Check firewall status: ufw status"
+          - "3. Verify SSH config: sshd -T"
+          - "4. Test SSH connectivity"
+          - "========================================"
+
+    - name: Create hardening completion marker
+      ansible.builtin.file:
+        path: /etc/cis-hardening-applied
+        state: touch
+        mode: '0644'
+      changed_when: false
+
+    - name: Record hardening details
+      ansible.builtin.copy:
+        content: |
+          CIS Hardening Applied
+          =====================
+          Date: {{ ansible_date_time.iso8601 }}
+          Level: {{ cis_level }}
+          OS: {{ ansible_distribution }} {{ ansible_distribution_version }}
+          Hostname: {{ inventory_hostname }}
+          Applied by: Ansible
+        dest: /etc/cis-hardening-applied
+        mode: '0644'
+
+  handlers:
+    - name: restart sshd
+      ansible.builtin.service:
+        name: sshd
+        state: restarted
+
+    - name: reload auditd
+      ansible.builtin.service:
+        name: auditd
+        state: reloaded

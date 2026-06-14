@@ -1,0 +1,33 @@
+---
+# Example Ansible Vault variables for kuat-drive-yards.
+#
+# Copy this to group_vars/vault.yml (gitignored), fill in real values, then encrypt:
+#   ansible-vault encrypt ansible/group_vars/vault.yml
+# Reference these as {{ var_name }} from inventories/playbooks/templates.
+
+# Proxmox API token (observability PVE exporter)
+pve_token: "terraform@pam!token_id=00000000-0000-0000-0000-000000000000"
+
+# Grafana admin password (observability stack)
+grafana_admin_pw: "change-me"
+
+# Uptime Kuma per-node API keys (Prometheus basic-auth scrape)
+kuma_sienar_key: "change-me"
+kuma_incomm_key: "change-me"
+
+# keepalived VRRP shared auth passwords (<= 8 chars, LAN-only)
+vault_keepalived_kuma_pass: "changeme"
+vault_keepalived_obs_pass: "changeme"
+
+# Windows (WinRM) management credentials
+vault_windows_user: "Administrator"
+vault_windows_password: "change-me"
+
+# Red Hat Subscription Manager / RHSM
+vault_rhsm_password: "change-me"
+# Red Hat offline token for automated RHEL image download.
+# Generate at https://access.redhat.com/management/api — long-lived; keep secret.
+rh_offline_token: "change-me"
+
+# Generic provisioned user password
+vault_user1_password: "change-me"

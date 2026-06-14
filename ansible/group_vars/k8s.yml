@@ -1,0 +1,176 @@
+---
+# Kubernetes Node CIS Hardening Configuration
+# Extends Linux CIS hardening with K8s-specific requirements
+
+# ==============================================================================
+# Import Linux CIS Settings
+# ==============================================================================
+
+# Include all Linux CIS settings as base
+<<: *linux_cis_settings
+
+# ==============================================================================
+# Kubernetes-Specific Overrides
+# ==============================================================================
+
+# Network Configuration for K8s
+# Enable IP forwarding (required for K8s networking)
+ubuntu22cis_rule_3_1_1: false  # Override: IP forwarding MUST be enabled for K8s
+ubuntu22cis_allow_ip_forward: true
+
+# Enable bridge netfilter (required for K8s)
+ubuntu22cis_sysctl_network_parameters:
+  net.bridge.bridge-nf-call-iptables: 1
+  net.bridge.bridge-nf-call-ip6tables: 1
+  net.ipv4.ip_forward: 1
+  net.ipv4.conf.all.forwarding: 1
+
+# Kernel Modules for K8s
+ubuntu22cis_k8s_kernel_modules:
+  - overlay
+  - br_netfilter
+
+# ==============================================================================
+# Kubernetes Services
+# ==============================================================================
+
+# Services that must remain enabled for K8s
+ubuntu22cis_required_services:
+  - sshd
+  - qemu-guest-agent
+  - systemd-timesyncd
+  - kubelet
+  - containerd
+  - docker  # If using Docker runtime
+
+# ==============================================================================
+# Filesystem and Swap
+# ==============================================================================
+
+# Ensure swap is disabled (K8s requirement)
+ubuntu22cis_disable_swap: true
+
+# ==============================================================================
+# Firewall Configuration for K8s
+# ==============================================================================
+
+# Firewall rules for Kubernetes
+ubuntu22cis_firewall_k8s_allow_ports:
+  # Control Plane Ports
+  - { port: 6443, proto: tcp, comment: "Kubernetes API server" }
+  - { port: 2379, proto: tcp, comment: "etcd server client API" }
+  - { port: 2380, proto: tcp, comment: "etcd server peer API" }
+  - { port: 10250, proto: tcp, comment: "Kubelet API" }
+  - { port: 10251, proto: tcp, comment: "kube-scheduler" }
+  - { port: 10252, proto: tcp, comment: "kube-controller-manager" }
+  # Worker Node Ports
+  - { port: 10250, proto: tcp, comment: "Kubelet API" }
+  - { port: "30000:32767", proto: tcp, comment: "NodePort Services" }
+  # CNI Ports (Calico example)
+  - { port: 179, proto: tcp, comment: "Calico BGP" }
+  - { port: 4789, proto: udp, comment: "Calico VXLAN" }
+
+# ==============================================================================
+# Audit Rules for K8s
+# ==============================================================================
+
+# Additional audit rules for K8s components
+ubuntu22cis_auditd_k8s_rules:
+  - "-w /etc/kubernetes/ -p wa -k kubernetes-config"
+  - "-w /var/lib/kubelet/ -p wa -k kubelet-config"
+  - "-w /var/lib/etcd/ -p wa -k etcd-data"
+  - "-w /usr/bin/kubectl -p x -k kubectl-usage"
+  - "-w /usr/bin/kubeadm -p x -k kubeadm-usage"
+  - "-w /etc/cni/ -p wa -k cni-config"
+  - "-w /opt/cni/bin/ -p x -k cni-bin"
+
+# ==============================================================================
+# K8s-Specific Packages
+# ==============================================================================
+
+# Packages required for Kubernetes
+ubuntu22cis_required_packages:
+  - openssh-server
+  - qemu-guest-agent
+  - cloud-init
+  - python3
+  - kubelet
+  - kubeadm
+  - kubectl
+  - containerd
+  - socat
+  - conntrack
+  - ipset
+
+# ==============================================================================
+# AppArmor/SELinux Configuration
+# ==============================================================================
+
+# AppArmor profiles for K8s
+ubuntu22cis_apparmor_k8s_profiles:
+  - docker-default
+  - containerd-default
+
+# ==============================================================================
+# Sysctl Parameters for Performance
+# ==============================================================================
+
+# Additional sysctl settings for K8s performance
+ubuntu22cis_sysctl_k8s_performance:
+  fs.inotify.max_user_watches: 524288
+  fs.inotify.max_user_instances: 512
+  vm.max_map_count: 262144
+  net.core.somaxconn: 32768
+  net.ipv4.tcp_max_syn_backlog: 8192
+
+# ==============================================================================
+# CIS Kubernetes Benchmark Specific Settings
+# ==============================================================================
+
+# Control Plane Node Settings (for control-plane nodes only)
+k8s_control_plane_hardening:
+  # API Server
+  api_server_audit_log_enabled: true
+  api_server_audit_log_path: /var/log/kubernetes/audit.log
+  api_server_audit_log_maxage: 30
+  api_server_audit_log_maxbackup: 10
+  api_server_audit_log_maxsize: 100
+
+  # etcd
+  etcd_cert_file: /etc/kubernetes/pki/etcd/server.crt
+  etcd_key_file: /etc/kubernetes/pki/etcd/server.key
+  etcd_peer_cert_file: /etc/kubernetes/pki/etcd/peer.crt
+  etcd_peer_key_file: /etc/kubernetes/pki/etcd/peer.key
+
+  # Controller Manager
+  controller_manager_bind_address: 127.0.0.1
+
+  # Scheduler
+  scheduler_bind_address: 127.0.0.1
+
+# Worker Node Settings
+k8s_worker_hardening:
+  # Kubelet
+  kubelet_anonymous_auth: false
+  kubelet_authorization_mode: Webhook
+  kubelet_client_ca_file: /etc/kubernetes/pki/ca.crt
+  kubelet_tls_cert_file: /var/lib/kubelet/pki/kubelet.crt
+  kubelet_tls_private_key_file: /var/lib/kubelet/pki/kubelet.key
+  kubelet_rotate_certificates: true
+  kubelet_protect_kernel_defaults: true
+  kubelet_make_iptables_util_chains: true
+  kubelet_event_qps: 0
+  kubelet_tls_cipher_suites:
+    - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+    - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+    - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+    - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+
+# ==============================================================================
+# Pod Security Standards
+# ==============================================================================
+
+k8s_pod_security_standards:
+  enforce: "baseline"  # Options: privileged, baseline, restricted
+  audit: "restricted"
+  warn: "restricted"

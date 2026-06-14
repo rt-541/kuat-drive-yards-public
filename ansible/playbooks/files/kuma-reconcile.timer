@@ -1,0 +1,11 @@
+[Unit]
+Description=Run kuma container-monitor reconciler every 2 minutes
+After=network-online.target
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+Unit=kuma-reconcile.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,42 @@
+---
+# ==============================================================================
+# Developer Workstation Setup
+# ==============================================================================
+# Installs and configures a full development environment.
+# Supports Fedora/RHEL (RedHat), Ubuntu/Debian, and Windows 11.
+#
+# Tools installed:
+#   Core    : git, gh, python3, nodejs/npm, curl, wget
+#   IDE     : VS Code (Microsoft repo on Linux, Chocolatey on Windows)
+#   Network : wireguard-tools
+#   Linux   : Obsidian, Bitwarden, Spotify, Discord, Steam,
+#             PrusaSlicer, GitHub Desktop (via Flatpak)
+#   Windows : All above via Chocolatey
+#   Post    : Claude Code (via npm, all platforms)
+#
+# Usage:
+#   ansible-playbook playbooks/dev_workstation_setup.yml
+#   ansible-playbook playbooks/dev_workstation_setup.yml -e "target_host=zenbook-duo"
+#   ansible-playbook playbooks/dev_workstation_setup.yml -e "target_host=windows_clients"
+#   ansible-playbook playbooks/dev_workstation_setup.yml -e "dev_workstation_install_steam=false"
+# ==============================================================================
+
+- name: Developer Workstation Setup
+  hosts: "{{ target_host | default('linux_laptops') }}"
+  become: "{{ ansible_os_family != 'Windows' }}"
+  gather_facts: true
+
+  pre_tasks:
+    - name: Display target info
+      ansible.builtin.debug:
+        msg: |
+          ============================================================
+          Dev Workstation Setup
+          Host   : {{ inventory_hostname }}
+          OS     : {{ ansible_distribution }} {{ ansible_distribution_version }}
+          Family : {{ ansible_os_family }}
+          User   : {{ ansible_user }}
+          ============================================================
+
+  roles:
+    - role: dev_workstation

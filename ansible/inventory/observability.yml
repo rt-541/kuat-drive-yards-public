@@ -1,0 +1,12 @@
+---
+all:
+  children:
+    observability:
+      hosts:
+        obs-sienar: {ansible_host: 192.168.1.16, role: primary, keepalived_state: MASTER, keepalived_priority: 150, peer_ip: 192.168.1.18}
+        obs-incomm: {ansible_host: 192.168.1.18, role: secondary, keepalived_state: BACKUP, keepalived_priority: 100, peer_ip: 192.168.1.16}
+      vars:
+        ansible_user: root
+        ansible_become: false
+        ansible_ssh_private_key_file: ~/.ssh/id_rsa
+        ansible_ssh_common_args: '-o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new'

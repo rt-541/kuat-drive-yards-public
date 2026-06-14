@@ -1,0 +1,47 @@
+---
+# Ansible Galaxy Requirements for Proxmox Infrastructure
+# Install with: ansible-galaxy install -r requirements.yml
+
+# Collections
+collections:
+  - name: ansible.posix
+    version: ">=1.5.0"
+
+  - name: community.general
+    version: ">=7.0.0"
+
+  - name: community.windows
+    version: ">=2.0.0"
+
+# CIS Hardening Roles from Ansible Lockdown
+roles:
+  # Ubuntu 22.04 CIS Benchmark
+  - name: ansible-lockdown.ubuntu22-cis
+    version: "3.0.0"
+    src: https://github.com/ansible-lockdown/UBUNTU22-CIS.git
+
+  # Ubuntu 20.04 CIS Benchmark (if needed)
+  - name: ansible-lockdown.ubuntu20-cis
+    version: "1.1.0"
+    src: https://github.com/ansible-lockdown/UBUNTU20-CIS.git
+
+  # RHEL 9 CIS Benchmark (if using RHEL/Rocky/Alma)
+  - name: ansible-lockdown.rhel9-cis
+    version: "2.2.0"
+    src: https://github.com/ansible-lockdown/RHEL9-CIS.git
+
+  # RHEL 8 CIS Benchmark
+  - name: ansible-lockdown.rhel8-cis
+    version: "3.1.1"
+    src: https://github.com/ansible-lockdown/RHEL8-CIS.git
+
+# Additional useful roles
+  # Firewall management
+  - name: geerlingguy.firewall
+    version: "2.7.0"
+
+  # Security hardening
+  # NOTE: dev-sec stopped publishing this standalone ROLE to Galaxy at 6.2.0;
+  # newer work (10.x) lives only in the `devsec.hardening` COLLECTION.
+  - name: dev-sec.os-hardening
+    version: "6.2.0"

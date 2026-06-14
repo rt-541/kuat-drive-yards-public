@@ -1,0 +1,35 @@
+---
+# ==============================================================================
+# Deploy PDE Claude config to ~/.claude
+# ==============================================================================
+# Pulls rt-541/personal-development-environment and maps its claude/ tree into
+# ~/.claude (commands additive, skills mirrored, settings.json + CLAUDE.md
+# copied with backups). Never touches projects/ (auto-memory), plugins/,
+# settings.local.json, or credentials/caches.
+#
+# Cross-platform (RedHat/Debian/Windows). Windows path is wired but UNTESTED.
+#
+# Usage:
+#   # Linux laptops (default):
+#   ansible-playbook playbooks/claude_config_deploy.yml -i inventory/linux_laptops.yml
+#
+#   # A specific host group / host:
+#   ansible-playbook playbooks/claude_config_deploy.yml -i inventory/docker_hosts.yml \
+#     -e "target_host=nemesis"
+#
+#   # Local run on the box you're sitting at (as the Claude user, no SSH hop):
+#   ansible-playbook playbooks/claude_config_deploy.yml \
+#     -i "localhost," -c local -e "claude_config_user=$(whoami) target_host=localhost"
+#
+# Also runs as part of dev_workstation_setup.yml (tag: claude_config).
+# ==============================================================================
+
+- name: Deploy PDE Claude config
+  hosts: "{{ target_host | default('linux_laptops') }}"
+  # Privilege escalation is handled per-task inside the role: Linux file/git
+  # tasks become the Claude user; Windows tasks run as the connection user.
+  become: false
+  gather_facts: true
+
+  roles:
+    - role: claude_config
